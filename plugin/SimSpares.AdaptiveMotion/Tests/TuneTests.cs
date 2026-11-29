@@ -10,6 +10,7 @@ static partial class CoreTests
         FitTests();
         TargetTests();
         SessionTests();
+        StoreTests();
     }
 
     // Fake SimHub Motion API: holds the six effects; each effect's seat response = base[e] * intensity/100 per unit input.
@@ -58,6 +59,23 @@ static partial class CoreTests
             t += 0.01;
         }
         return t;
+    }
+
+    static void StoreTests()
+    {
+        var st = new CarSetupStore();
+        st.BaseIntensities["Pitch|ScalingRange"] = 97;
+        st.Cars["lotus"] = new CarSetup { Car = "lotus", IntensityByEffectName = new Dictionary<string, double> { { "Pitch|ScalingRange", 60 } }, PeakDemand = 0.7 };
+        Check(Near(st.IntensitiesFor("lotus")["Pitch|ScalingRange"], 60, 1e-9), "IntensitiesFor_TunedCar");
+        Check(Near(st.IntensitiesFor("e30")["Pitch|ScalingRange"], 97, 1e-9), "IntensitiesFor_UntunedCar_ReturnsBase");
+        double t0 = st.Targets.PerUnit[TuneEffect.SurgeToPitch];
+        st.ScaleAll(0.9);
+        Check(Near(st.IntensitiesFor("lotus")["Pitch|ScalingRange"], 54, 1e-9) && Near(st.Targets.PerUnit[TuneEffect.SurgeToPitch], t0 * 0.9, 1e-9)
+              && Near(st.BaseIntensities["Pitch|ScalingRange"], 97, 1e-9), "ScaleAll_ScalesTargetsAndCars (base untouched)");
+        var snap = new ProfileSnapshot();
+        snap.Effects.Add(new EffectState { Name = "Surge to pitch", EffectId = "s", Ranges = new List<RangeState> { new RangeState { Id = "Neg", Pct = 41 }, new RangeState { Id = "Pos", Pct = 38 } } });
+        var d = CarSetupStore.FromSnapshot(snap);
+        Check(d.Count == 2 && Near(d["Surge to pitch|Pos"], 38, 1e-9), "FromSnapshot keys effect|range");
     }
 
     static void SessionTests()
