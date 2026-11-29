@@ -91,6 +91,14 @@ Besides UDP (4444) the plugin reads nullCAT's web API (port 8080): `/api/status`
 tab, live-view badge), and optionally sends `/api/unpark` after the safety dialog when a test or centre capture starts. While the
 plugin drives the rig it alternates the command by one count per packet: nullCAT only unparks / stays online on changing data.
 
+## Motion auto-tune
+**Tune** tab: with the car lapping in AI mode, the plugin isolates SimHub's six platform effects one at a time through SimHub's
+Motion API (`http://127.0.0.1:8888/api/Motion/`), measures the seat with the IMU for two laps, sets the effect's strength so every
+car gives the same cue per g (targets on the tab: surge 3.3 °/g, sway 3.6 °/g, pitch/roll 1 °/°, heave 0.25 g/g), confirms it, and
+finishes with a check lap. Results are stored per car and applied when that car is loaded. Stop, a car change or an API error puts
+every effect back; an interrupted tune is restored at the next SimHub start. Needs a passed verification. Simulated run without
+SimHub: `bash plugin/tools/simtune/run.sh`.
+
 ## Live view
 SimHub → Adaptive Motion → **Live view** tab (or **Pop out window** for a second screen / the rig display):
 

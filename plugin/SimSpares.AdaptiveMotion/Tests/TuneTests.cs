@@ -173,9 +173,9 @@ static partial class CoreTests
         Check(Near(TuneMath.ScaleFactorFor(0.95), 0.85 / 0.95, 1e-9), "ScaleFactor_AboveKnee");
         Check(TuneMath.ScaleFactorFor(0.70) == 1.0, "ScaleFactor_BelowKnee_IsOne");
         var tt = TargetTable.Defaults();
-        Check(tt.PerUnit.Count == 6 && Near(tt.PerUnit[TuneEffect.SurgeToPitch], 4.0, 1e-9), "TargetTable defaults: six effects");
+        Check(tt.PerUnit.Count == 6 && Near(tt.PerUnit[TuneEffect.SurgeToPitch], 3.3, 1e-9) && Near(tt.PerUnit[TuneEffect.SwayToRoll], 3.6, 1e-9), "TargetTable defaults: six effects, surge/sway from the logs");
         tt.Scale(0.5);
-        Check(Near(tt.PerUnit[TuneEffect.SwayToRoll], 1.5, 1e-9), "TargetTable.Scale");
+        Check(Near(tt.PerUnit[TuneEffect.SwayToRoll], 1.8, 1e-9), "TargetTable.Scale");
         Check(TuneEffects.SimHubName(TuneEffect.TractionLossToRoll) == "Rear Traction loss to roll" && TuneEffects.IsRoll(TuneEffect.SwayToRoll)
               && TuneEffects.IsHeave(TuneEffect.Heave) && !TuneEffects.IsRoll(TuneEffect.Pitch), "TuneEffects names and axes");
     }

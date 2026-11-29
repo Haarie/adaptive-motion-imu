@@ -50,7 +50,9 @@ namespace SimSpares.AdaptiveMotion.Core
         {
             PerUnit = new Dictionary<TuneEffect, double>
             {
-                [TuneEffect.SurgeToPitch] = 4.0, [TuneEffect.SwayToRoll] = 3.0,
+                // From the logged laps (E30 + Lotus at Zolder/Spa, AC): the most demanding 99th percentile was surge 1.79 g and
+                // sway 1.63 g; these put it at 85 % of a 7° limit. Pitch/roll/heave/traction loss: no game channel in those logs.
+                [TuneEffect.SurgeToPitch] = 3.3, [TuneEffect.SwayToRoll] = 3.6,
                 [TuneEffect.Pitch] = 1.0, [TuneEffect.Roll] = 1.0,
                 [TuneEffect.Heave] = 0.25, [TuneEffect.TractionLossToRoll] = 0.10,
             }
