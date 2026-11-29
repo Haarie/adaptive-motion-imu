@@ -8,6 +8,23 @@ static partial class CoreTests
     static void TuneTests()
     {
         FitTests();
+        TargetTests();
+    }
+
+    static void TargetTests()
+    {
+        bool cl;
+        Check(Near(TuneMath.NewIntensity(60, 5.0, 4.0, 0, 200, out cl) ?? -1, 48, 1e-9) && !cl, "NewIntensity_Linear");
+        Check(Near(TuneMath.NewIntensity(100, 1.0, 2.6, 0, 200, out cl) ?? -1, 200, 1e-9) && cl, "NewIntensity_ClampsToBounds");
+        Check(TuneMath.NewIntensity(60, -3.0, 4.0, 0, 200, out cl) == null, "NewIntensity_NegativeSlope_ReturnsNull");
+        Check(Near(TuneMath.ScaleFactorFor(0.95), 0.85 / 0.95, 1e-9), "ScaleFactor_AboveKnee");
+        Check(TuneMath.ScaleFactorFor(0.70) == 1.0, "ScaleFactor_BelowKnee_IsOne");
+        var tt = TargetTable.Defaults();
+        Check(tt.PerUnit.Count == 6 && Near(tt.PerUnit[TuneEffect.SurgeToPitch], 4.0, 1e-9), "TargetTable defaults: six effects");
+        tt.Scale(0.5);
+        Check(Near(tt.PerUnit[TuneEffect.SwayToRoll], 1.5, 1e-9), "TargetTable.Scale");
+        Check(TuneEffects.SimHubName(TuneEffect.TractionLossToRoll) == "Rear Traction loss to roll" && TuneEffects.IsRoll(TuneEffect.SwayToRoll)
+              && TuneEffects.IsHeave(TuneEffect.Heave) && !TuneEffects.IsRoll(TuneEffect.Pitch), "TuneEffects names and axes");
     }
 
     // synthetic effect response: y(t) = slope * x(t - lag) + noise, x a mix of slow sines (braking/cornering-like)

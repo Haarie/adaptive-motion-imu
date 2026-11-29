@@ -1,0 +1,82 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace SimSpares.AdaptiveMotion.Core
+{
+    /// <summary>The six SimHub "Main platform" effects the auto-tune sets.</summary>
+    public enum TuneEffect { Pitch, Roll, SurgeToPitch, SwayToRoll, Heave, TractionLossToRoll }
+
+    public static class TuneEffects
+    {
+        public static readonly TuneEffect[] Order =
+            { TuneEffect.SurgeToPitch, TuneEffect.SwayToRoll, TuneEffect.Pitch, TuneEffect.Roll, TuneEffect.Heave, TuneEffect.TractionLossToRoll };
+
+        public static string SimHubName(TuneEffect e)
+        {
+            switch (e)
+            {
+                case TuneEffect.Pitch: return "Pitch";
+                case TuneEffect.Roll: return "Roll";
+                case TuneEffect.SurgeToPitch: return "Surge to pitch";
+                case TuneEffect.SwayToRoll: return "Sway to roll";
+                case TuneEffect.Heave: return "Heave";
+                default: return "Rear Traction loss to roll";
+            }
+        }
+
+        /// <summary>Seat response is roll (else pitch, or heave for Heave).</summary>
+        public static bool IsRoll(TuneEffect e) => e == TuneEffect.Roll || e == TuneEffect.SwayToRoll || e == TuneEffect.TractionLossToRoll;
+        public static bool IsHeave(TuneEffect e) => e == TuneEffect.Heave;
+
+        public static string Unit(TuneEffect e)
+        {
+            switch (e)
+            {
+                case TuneEffect.SurgeToPitch: case TuneEffect.SwayToRoll: return "°/g";
+                case TuneEffect.Pitch: case TuneEffect.Roll: return "°/°";
+                case TuneEffect.Heave: return "g/g";
+                default: return "°/(°/s)";
+            }
+        }
+    }
+
+    /// <summary>Shared targets: seat response per unit of game input, the same for every car.</summary>
+    public sealed class TargetTable
+    {
+        public Dictionary<TuneEffect, double> PerUnit = new Dictionary<TuneEffect, double>();
+
+        public static TargetTable Defaults() => new TargetTable
+        {
+            PerUnit = new Dictionary<TuneEffect, double>
+            {
+                [TuneEffect.SurgeToPitch] = 4.0, [TuneEffect.SwayToRoll] = 3.0,
+                [TuneEffect.Pitch] = 1.0, [TuneEffect.Roll] = 1.0,
+                [TuneEffect.Heave] = 0.25, [TuneEffect.TractionLossToRoll] = 0.10,
+            }
+        };
+
+        public void Scale(double f) { foreach (var k in PerUnit.Keys.ToList()) PerUnit[k] *= f; }
+    }
+
+    public static class TuneMath
+    {
+        /// <summary>
+        /// Intensity that turns the measured response into the target (SimHub's intensity is close to linear).
+        /// Null when the measured slope is not positive (effect inverted or no response): leave it alone.
+        /// </summary>
+        public static double? NewIntensity(double currentPct, double measuredSlope, double target, double minPct, double maxPct, out bool clamped)
+        {
+            clamped = false;
+            if (!(measuredSlope > 0) || !(currentPct > 0) || !(target > 0)) return null;
+            double v = currentPct * target / measuredSlope;
+            if (v > maxPct) { v = maxPct; clamped = true; }
+            if (v < minPct) { v = minPct; clamped = true; }
+            return v;
+        }
+
+        /// <summary>Factor for the whole target table so the most demanding car peaks at the knee.</summary>
+        public static double ScaleFactorFor(double peakDemandFraction, double knee = 0.85)
+            => peakDemandFraction > knee ? knee / peakDemandFraction : 1.0;
+    }
+}
