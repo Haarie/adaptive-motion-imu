@@ -22,8 +22,10 @@ static partial class CoreTests
         public FakeApi()
         {
             foreach (var e in TuneEffects.Order)
-                Profile.Effects.Add(new EffectState { Name = TuneEffects.SimHubName(e), EffectId = "id-" + e, RangeId = "ScalingRange",
-                    Enabled = true, IntensityPct = 100, MinPct = 0, MaxPct = 200 });
+                Profile.Effects.Add(new EffectState { Name = TuneEffects.SimHubName(e), EffectId = "id-" + e, Enabled = true,
+                    Ranges = e == TuneEffect.SurgeToPitch
+                        ? new List<RangeState> { new RangeState { Id = "Neg", Pct = 100, MinPct = 1, MaxPct = 400 }, new RangeState { Id = "Pos", Pct = 80, MinPct = 1, MaxPct = 400 } }
+                        : new List<RangeState> { new RangeState { Id = "ScalingRange", Pct = 100, MinPct = 1, MaxPct = 200 } } });
         }
         public ProfileSnapshot Read() { if (Down) throw new Exception("down"); Calls.Add("Read"); return Clone(Profile); }
         public void SetIsolated(string id, bool on) { if (Down) throw new Exception("down"); Calls.Add($"Iso {id} {on}"); foreach (var f in Profile.Effects) if (f.EffectId == id) f.Isolated = on; }
@@ -32,11 +34,11 @@ static partial class CoreTests
         {
             if (Down) throw new Exception("down");
             if (_setCalls++ == ThrowOnSetIntensityCall) throw new Exception("SimHub gone");
-            Calls.Add($"Set {id} {pct:F1}"); foreach (var f in Profile.Effects) if (f.EffectId == id) f.IntensityPct = pct;
+            Calls.Add($"Set {id} {range} {pct:F1}"); foreach (var f in Profile.Effects) if (f.EffectId == id) foreach (var r in f.Ranges) if (r.Id == range) r.Pct = pct;
         }
         public double Intensity(TuneEffect e) => Profile.Find(TuneEffects.SimHubName(e)).IntensityPct;
-        static ProfileSnapshot Clone(ProfileSnapshot p) => new ProfileSnapshot { Effects = p.Effects.Select(f => new EffectState { Name = f.Name, EffectId = f.EffectId, RangeId = f.RangeId,
-            Enabled = f.Enabled, Isolated = f.Isolated, IntensityPct = f.IntensityPct, MinPct = f.MinPct, MaxPct = f.MaxPct }).ToList() };
+        public double Range(TuneEffect e, string id) => Profile.Find(TuneEffects.SimHubName(e)).Ranges.First(r => r.Id == id).Pct;
+        static ProfileSnapshot Clone(ProfileSnapshot p) => new ProfileSnapshot { Effects = p.Effects.Select(f => f.Clone()).ToList() };
     }
 
     // Drive the AI: 100 Hz samples, one lap every 60 s. respPerUnit[e] at 100 % intensity; inputs reach seat ~5° at target.
@@ -107,9 +109,25 @@ static partial class CoreTests
 
         // recovery after a crash
         api = new FakeApi(); var backup = api.Read();
-        api.SetIsolated("id-Heave", true); api.SetIntensity("id-Pitch", "ScalingRange", 37);
+        api.SetIsolated("id-Heave", true); api.SetIntensity("id-Pitch", "ScalingRange", 37); api.SetIntensity("id-SurgeToPitch", "Pos", 12);
         TuneRecovery.Restore(api, backup);
-        Check(api.Profile.Effects.All(f => !f.Isolated) && Near(api.Intensity(TuneEffect.Pitch), 100, 1e-9), "Recovery_DisablesIsolationAndRestoresIntensities");
+        Check(api.Profile.Effects.All(f => !f.Isolated) && Near(api.Intensity(TuneEffect.Pitch), 100, 1e-9) && Near(api.Range(TuneEffect.SurgeToPitch, "Pos"), 80, 1e-9),
+              "Recovery_DisablesIsolationAndRestoresIntensities (all ranges)");
+
+        // effect with two ranges (Surge to pitch: acceleration / deceleration): both scaled by the same factor
+        api = new FakeApi(); ts = new TuneSession(api, targets, "lotus", 0.07); ts.Start();
+        DriveUntilDone(ts, api, resp);
+        Check(Near(api.Range(TuneEffect.SurgeToPitch, "Neg"), 50, 2.5) && Near(api.Range(TuneEffect.SurgeToPitch, "Pos"), 40, 2.0), "Tune_ScalesAllRangesOfEffect (keeps SimHub's asymmetry)");
+
+        // parser on the real ProfileDetails (captured read-only from Haarie's SimHub)
+        var snap = ProfileDetailsParser.Parse(System.IO.File.ReadAllText("Tests/profile_details.json"));
+        Check(TuneEffects.Order.All(e => snap.Find(TuneEffects.SimHubName(e)) != null && !string.IsNullOrEmpty(snap.Find(TuneEffects.SimHubName(e)).EffectId)),
+              "Parse_FindsSixPlatformEffects");
+        var sp2 = snap.Find("Surge to pitch"); var pi = snap.Find("Pitch");
+        Check(Near(pi.IntensityPct, 97, 1e-6) && pi.Ranges[0].Id == "ScalingRange" && Near(pi.Ranges[0].MaxPct, 400, 1e-9)
+              && sp2.Ranges.Count == 2 && sp2.Ranges[0].Id == "SeparateScalingRange.Negative" && Near(sp2.Ranges[1].Pct, 38, 1e-6), "Parse reads ranges, strengths and bounds");
+        Check(ProfileDetailsParser.Parse("{\"EffectsCollections\":[{\"Effects\":[{\"Name\":\"Pitch\",\"EffectInstanceId\":\"x\",\"ScalingRanges\":[]}]}]}").Find("Heave") == null,
+              "Parse_MissingEffect_IsAbsentNotCrash");
     }
 
     static void TargetTests()

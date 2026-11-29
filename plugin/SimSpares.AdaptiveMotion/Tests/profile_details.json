@@ -1,0 +1,250 @@
+{
+ "Name": "SimHub defaults, adjusted to the platform (200 mm)",
+ "ProfileId": "42b8b6a5-35fb-44f0-bfeb-57725c8f3f75",
+ "EffectsCollections": [
+  {
+   "CollectionName": "Main platform",
+   "CollectionId": "1",
+   "Gain": 72,
+   "Effects": [
+    {
+     "Name": "Pitch",
+     "EffectInstanceId": "f051ca4d-acc3-4889-9db1-a1645b6853c7",
+     "IsEnabled": true,
+     "IsIsolated": false,
+     "Gain": 100,
+     "GainMode": "Mixer",
+     "GainMinimum": 75,
+     "GainMaximum": 125,
+     "SoftLimiterEnabled": true,
+     "SoftLimiterRange": 15,
+     "TypeName": "PitchEffect",
+     "ScalingRanges": [
+      {
+       "Id": "ScalingRange",
+       "MotionStrength": 97.00000000000003,
+       "MotionStrengthMinimum": 1,
+       "MotionStrengthMaximum": 400,
+       "MaximumMotion": 65.5562383603921,
+       "MaximumMotionMinimum": 1,
+       "MaximumMotionMaximum": 100,
+       "CanEditMotionStrength": true,
+       "Input": 7.021200124693949,
+       "InputUnit": "°",
+       "Output": 5.959243605833991,
+       "OutputUnit": "°",
+       "PlatformTravel": 9.090276920822319,
+       "Label": null
+      }
+     ]
+    },
+    {
+     "Name": "Roll",
+     "EffectInstanceId": "ce12bdc1-fd87-4bf2-b1f5-4f8ea6425437",
+     "IsEnabled": true,
+     "IsIsolated": false,
+     "Gain": 100,
+     "GainMode": "Mixer",
+     "GainMinimum": 75,
+     "GainMaximum": 125,
+     "SoftLimiterEnabled": true,
+     "SoftLimiterRange": 15,
+     "TypeName": "RollEffect",
+     "ScalingRanges": [
+      {
+       "Id": "ScalingRange",
+       "MotionStrength": 83.00000000000003,
+       "MotionStrengthMinimum": 1,
+       "MotionStrengthMaximum": 400,
+       "MaximumMotion": 41.49216090580878,
+       "MaximumMotionMinimum": 1,
+       "MaximumMotionMaximum": 100,
+       "CanEditMotionStrength": true,
+       "Input": 12.039438800090965,
+       "InputUnit": "°",
+       "Output": 6.994913942852852,
+       "OutputUnit": "°",
+       "PlatformTravel": 16.85839876773828,
+       "Label": null
+      }
+     ]
+    },
+    {
+     "Name": "Surge to pitch",
+     "EffectInstanceId": "08a3ba2c-08d1-4634-8929-a2f9e4092d06",
+     "IsEnabled": true,
+     "IsIsolated": false,
+     "Gain": 77,
+     "GainMode": "Mixer",
+     "GainMinimum": 75,
+     "GainMaximum": 125,
+     "SoftLimiterEnabled": true,
+     "SoftLimiterRange": 20,
+     "TypeName": "SurgeEffect",
+     "ScalingRanges": [
+      {
+       "Id": "SeparateScalingRange.Negative",
+       "MotionStrength": 40.99999999999998,
+       "MotionStrengthMinimum": 1,
+       "MotionStrengthMaximum": 400,
+       "MaximumMotion": 43.93469104144141,
+       "MaximumMotionMinimum": 1,
+       "MaximumMotionMaximum": 100,
+       "CanEditMotionStrength": true,
+       "Input": 11.132501965086387,
+       "InputUnit": "m/s²",
+       "Output": 3.9937850799747396,
+       "OutputUnit": "°",
+       "PlatformTravel": 9.090276920822319,
+       "Label": "Acceleration"
+      },
+      {
+       "Id": "SeparateScalingRange.Positive",
+       "MotionStrength": 38.00000000000002,
+       "MotionStrengthMinimum": 1,
+       "MotionStrengthMaximum": 400,
+       "MaximumMotion": 44.14668247613086,
+       "MaximumMotionMinimum": 1,
+       "MaximumMotionMaximum": 100,
+       "CanEditMotionStrength": true,
+       "Input": 22.630013280656577,
+       "InputUnit": "m/s²",
+       "Output": 4.0130556884364355,
+       "OutputUnit": "°",
+       "PlatformTravel": 9.090276920822319,
+       "Label": "Deceleration"
+      }
+     ]
+    },
+    {
+     "Name": "Sway to roll",
+     "EffectInstanceId": "e604cad3-9ff9-4d6d-bce3-91f55d9a0dc2",
+     "IsEnabled": true,
+     "IsIsolated": false,
+     "Gain": 100,
+     "GainMode": "Mixer",
+     "GainMinimum": 75,
+     "GainMaximum": 125,
+     "SoftLimiterEnabled": true,
+     "SoftLimiterRange": 30,
+     "TypeName": "SwayEffect",
+     "ScalingRanges": [
+      {
+       "Id": "ScalingRange",
+       "MotionStrength": 84.00000000000001,
+       "MotionStrengthMinimum": 1,
+       "MotionStrengthMaximum": 400,
+       "MaximumMotion": 41.54620319422344,
+       "MaximumMotionMinimum": 1,
+       "MaximumMotionMaximum": 100,
+       "CanEditMotionStrength": true,
+       "Input": 24.207458320289188,
+       "InputUnit": "m/s²",
+       "Output": 7.004024607337007,
+       "OutputUnit": "°",
+       "PlatformTravel": 16.85839876773828,
+       "Label": null
+      }
+     ]
+    },
+    {
+     "Name": "Heave",
+     "EffectInstanceId": "1e18b6be-e3bc-4377-b58e-a6cba049c5f3",
+     "IsEnabled": true,
+     "IsIsolated": false,
+     "Gain": 100,
+     "GainMode": "Mixer",
+     "GainMinimum": 75,
+     "GainMaximum": 125,
+     "SoftLimiterEnabled": true,
+     "SoftLimiterRange": 15,
+     "TypeName": "HeaveEffect",
+     "ScalingRanges": [
+      {
+       "Id": "ScalingRange",
+       "MotionStrength": 79.99999999999997,
+       "MotionStrengthMinimum": 1,
+       "MotionStrengthMaximum": 400,
+       "MaximumMotion": 70.00000000000003,
+       "MaximumMotionMinimum": 1,
+       "MaximumMotionMaximum": 100,
+       "CanEditMotionStrength": true,
+       "Input": 38.8313609467456,
+       "InputUnit": "m/s²",
+       "Output": 70.00000000000003,
+       "OutputUnit": "mm",
+       "PlatformTravel": 100,
+       "Label": null
+      }
+     ]
+    },
+    {
+     "Name": "Rear Traction loss to roll",
+     "EffectInstanceId": "37c5029b-742a-42ef-acaf-7dc9623c1074",
+     "IsEnabled": true,
+     "IsIsolated": false,
+     "Gain": 100,
+     "GainMode": "Mixer",
+     "GainMinimum": 75,
+     "GainMaximum": 125,
+     "SoftLimiterEnabled": true,
+     "SoftLimiterRange": 15,
+     "TypeName": "TractionLossEffect",
+     "ScalingRanges": [
+      {
+       "Id": "TractionLossRange",
+       "MotionStrength": 97.00000000000004,
+       "MotionStrengthMinimum": 1,
+       "MotionStrengthMaximum": 400,
+       "MaximumMotion": 29.492160905808767,
+       "MaximumMotionMinimum": 1,
+       "MaximumMotionMaximum": 100,
+       "CanEditMotionStrength": true,
+       "Input": 21.967184495099794,
+       "InputUnit": "°",
+       "Output": 4.971906090724255,
+       "OutputUnit": "°",
+       "PlatformTravel": 16.85839876773828,
+       "Label": null
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "CollectionName": "Haptics",
+   "CollectionId": "5",
+   "Gain": 80,
+   "Effects": [
+    {
+     "Name": "Suspensions",
+     "EffectInstanceId": "3f25c243-4d00-4b05-b603-c3ea96cb9e49",
+     "IsEnabled": true,
+     "IsIsolated": false,
+     "Gain": 72,
+     "GainMode": "Absolute",
+     "GainMinimum": 0,
+     "GainMaximum": 100,
+     "SoftLimiterEnabled": null,
+     "SoftLimiterRange": null,
+     "TypeName": "SuspensionEffect",
+     "ScalingRanges": []
+    },
+    {
+     "Name": "Rumble strips",
+     "EffectInstanceId": "1228d987-60f3-4fb2-ba26-dec924bc4945",
+     "IsEnabled": true,
+     "IsIsolated": false,
+     "Gain": 75,
+     "GainMode": "Absolute",
+     "GainMinimum": 0,
+     "GainMaximum": 100,
+     "SoftLimiterEnabled": null,
+     "SoftLimiterRange": null,
+     "TypeName": "RumbleStripsEffect",
+     "ScalingRanges": []
+    }
+   ]
+  }
+ ]
+}

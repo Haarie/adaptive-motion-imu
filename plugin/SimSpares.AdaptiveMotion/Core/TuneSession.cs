@@ -13,11 +13,22 @@ namespace SimSpares.AdaptiveMotion.Core
         void SetIntensity(string effectId, string rangeId, double pct);
     }
 
+    /// <summary>One scaling range of an effect (most have one; Surge to pitch has acceleration and deceleration).</summary>
+    public sealed class RangeState
+    {
+        public string Id;
+        public double Pct, MinPct = 1, MaxPct = 400;   // SimHub's "motion strength" (Easy mode %, 100 = SimHub default)
+    }
+
     public sealed class EffectState
     {
-        public string Name, EffectId, RangeId;
+        public string Name, EffectId;
         public bool Enabled, Isolated;
-        public double IntensityPct, MinPct, MaxPct;
+        public List<RangeState> Ranges = new List<RangeState>();
+        /// <summary>The first range's strength: what the reports show.</summary>
+        public double IntensityPct => Ranges.Count > 0 ? Ranges[0].Pct : double.NaN;
+        public EffectState Clone() => new EffectState { Name = Name, EffectId = EffectId, Enabled = Enabled, Isolated = Isolated,
+            Ranges = Ranges.Select(r => new RangeState { Id = r.Id, Pct = r.Pct, MinPct = r.MinPct, MaxPct = r.MaxPct }).ToList() };
     }
 
     public sealed class ProfileSnapshot
@@ -51,8 +62,9 @@ namespace SimSpares.AdaptiveMotion.Core
             api.DisableAllIsolations();
             if (backup?.Effects == null) return;
             foreach (var e in backup.Effects)
-                if (!string.IsNullOrEmpty(e.EffectId) && !string.IsNullOrEmpty(e.RangeId))
-                    api.SetIntensity(e.EffectId, e.RangeId, e.IntensityPct);
+                if (!string.IsNullOrEmpty(e.EffectId))
+                    foreach (var r in e.Ranges)
+                        api.SetIntensity(e.EffectId, r.Id, r.Pct);
         }
     }
 
@@ -142,9 +154,9 @@ namespace SimSpares.AdaptiveMotion.Core
                 {
                     if (fit == null) { _cur.Note = "no input (too little signal to measure): kept"; NextEffect(); return; }
                     _cur.SlopeBefore = fit.Slope;
-                    var ni = TuneMath.NewIntensity(_eff.IntensityPct, fit.Slope, target, _eff.MinPct, _eff.MaxPct, out bool clamped);
-                    if (ni == null) { _cur.Note = "inverted or no response: kept"; NextEffect(); return; }
-                    SetIntensity(ni.Value, clamped);
+                    var f0 = Factor(fit.Slope, target, out bool clamped);
+                    if (f0 == null) { _cur.Note = "inverted or no response: kept"; NextEffect(); return; }
+                    ScaleRanges(f0.Value, clamped);
                     Begin(TunePhase.Confirming);
                     return;
                 }
@@ -153,11 +165,11 @@ namespace SimSpares.AdaptiveMotion.Core
                 double ratio = fit.Slope / target;
                 if (Math.Abs(ratio - 1) > ConfirmTolerance && !_corrected)
                 {
-                    var ni = TuneMath.NewIntensity(_eff.IntensityPct, fit.Slope, target, _eff.MinPct, _eff.MaxPct, out bool clamped);
-                    if (ni != null)
+                    var f1 = Factor(fit.Slope, target, out bool clamped);
+                    if (f1 != null)
                     {
                         _corrected = true; _cur.Note = Join(_cur.Note, "corrected once");
-                        SetIntensity(ni.Value, clamped);
+                        ScaleRanges(f1.Value, clamped);
                         Begin(TunePhase.Confirming);
                         return;
                     }
@@ -168,10 +180,34 @@ namespace SimSpares.AdaptiveMotion.Core
             catch (Exception e) { Abort("SimHub Motion API: " + e.Message, restore: true); }
         }
 
-        void SetIntensity(double pct, bool clamped)
+        /// <summary>
+        /// One factor for all ranges of the effect (keeps SimHub's asymmetry, e.g. acceleration vs deceleration),
+        /// limited so no range leaves its editable bounds.
+        /// </summary>
+        double? Factor(double slope, double target, out bool clamped)
         {
-            _api.SetIntensity(_eff.EffectId, _eff.RangeId, pct);
-            _eff.IntensityPct = pct; _cur.IntensityAfter = pct;
+            clamped = false;
+            if (!(slope > 0) || !(target > 0)) return null;
+            double f = target / slope;
+            foreach (var r in _eff.Ranges)
+            {
+                if (!(r.Pct > 0)) continue;
+                var v = TuneMath.NewIntensity(r.Pct, slope, target, r.MinPct, r.MaxPct, out bool c);
+                if (v == null) return null;
+                if (c) { clamped = true; f = f > 1 ? Math.Min(f, v.Value / r.Pct) : Math.Max(f, v.Value / r.Pct); }
+            }
+            return f;
+        }
+
+        void ScaleRanges(double f, bool clamped)
+        {
+            foreach (var r in _eff.Ranges)
+            {
+                double v = r.Pct * f;
+                _api.SetIntensity(_eff.EffectId, r.Id, v);
+                r.Pct = v;
+            }
+            _cur.IntensityAfter = _eff.IntensityPct;
             if (clamped) _cur.Note = Join(_cur.Note, "limited by SimHub's range");
         }
 
@@ -192,8 +228,8 @@ namespace SimSpares.AdaptiveMotion.Core
                     var st = Backup.Find(TuneEffects.SimHubName(e));
                     _cur = new EffectResult { Effect = e };
                     Results.Add(_cur);
-                    if (st == null || string.IsNullOrEmpty(st.EffectId) || string.IsNullOrEmpty(st.RangeId)) { _cur.Note = "not in the SimHub profile: skipped"; continue; }
-                    _eff = new EffectState { Name = st.Name, EffectId = st.EffectId, RangeId = st.RangeId, Enabled = st.Enabled, IntensityPct = st.IntensityPct, MinPct = st.MinPct, MaxPct = st.MaxPct };
+                    if (st == null || string.IsNullOrEmpty(st.EffectId) || st.Ranges.Count == 0) { _cur.Note = "not in the SimHub profile: skipped"; continue; }
+                    _eff = st.Clone();
                     _cur.IntensityBefore = st.IntensityPct;
                     _corrected = false;
                     _api.DisableAllIsolations();
