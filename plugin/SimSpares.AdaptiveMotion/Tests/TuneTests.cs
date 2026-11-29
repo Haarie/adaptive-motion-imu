@@ -9,6 +9,107 @@ static partial class CoreTests
     {
         FitTests();
         TargetTests();
+        SessionTests();
+    }
+
+    // Fake SimHub Motion API: holds the six effects; each effect's seat response = base[e] * intensity/100 per unit input.
+    sealed class FakeApi : IMotionProfileApi
+    {
+        public ProfileSnapshot Profile = new ProfileSnapshot { Effects = new List<EffectState>() };
+        public List<string> Calls = new List<string>();
+        public int ThrowOnSetIntensityCall = -1; int _setCalls;
+        public bool Down;
+        public FakeApi()
+        {
+            foreach (var e in TuneEffects.Order)
+                Profile.Effects.Add(new EffectState { Name = TuneEffects.SimHubName(e), EffectId = "id-" + e, RangeId = "ScalingRange",
+                    Enabled = true, IntensityPct = 100, MinPct = 0, MaxPct = 200 });
+        }
+        public ProfileSnapshot Read() { if (Down) throw new Exception("down"); Calls.Add("Read"); return Clone(Profile); }
+        public void SetIsolated(string id, bool on) { if (Down) throw new Exception("down"); Calls.Add($"Iso {id} {on}"); foreach (var f in Profile.Effects) if (f.EffectId == id) f.Isolated = on; }
+        public void DisableAllIsolations() { if (Down) throw new Exception("down"); Calls.Add("NoIso"); foreach (var f in Profile.Effects) f.Isolated = false; }
+        public void SetIntensity(string id, string range, double pct)
+        {
+            if (Down) throw new Exception("down");
+            if (_setCalls++ == ThrowOnSetIntensityCall) throw new Exception("SimHub gone");
+            Calls.Add($"Set {id} {pct:F1}"); foreach (var f in Profile.Effects) if (f.EffectId == id) f.IntensityPct = pct;
+        }
+        public double Intensity(TuneEffect e) => Profile.Find(TuneEffects.SimHubName(e)).IntensityPct;
+        static ProfileSnapshot Clone(ProfileSnapshot p) => new ProfileSnapshot { Effects = p.Effects.Select(f => new EffectState { Name = f.Name, EffectId = f.EffectId, RangeId = f.RangeId,
+            Enabled = f.Enabled, Isolated = f.Isolated, IntensityPct = f.IntensityPct, MinPct = f.MinPct, MaxPct = f.MaxPct }).ToList() };
+    }
+
+    // Drive the AI: 100 Hz samples, one lap every 60 s. respPerUnit[e] at 100 % intensity; inputs reach seat ~5° at target.
+    static double DriveUntilDone(TuneSession ts, FakeApi api, Dictionary<TuneEffect, double> respPerUnit, double maxSec = 4000, string car = "lotus",
+                                 Func<TuneEffect, bool> noInput = null, Func<double, string> carAt = null)
+    {
+        double t = 0; var X = new Func<double, double>(s => Math.Sin(2 * Math.PI * 0.11 * s) + 0.4 * Math.Sin(2 * Math.PI * 0.37 * s + 1));
+        var hist = new Queue<double>();
+        while (t < maxSec && (ts.Phase == TunePhase.Measuring || ts.Phase == TunePhase.Confirming || ts.Phase == TunePhase.Checking))
+        {
+            var e = ts.Current;
+            double amp = TuneEffects.IsHeave(e) ? 1.6 : 5.0 / ts.Targets.PerUnit[e];   // input that gives ~5° (heave 0.4 g) at the target
+            double x = (noInput != null && noInput(e) && ts.Phase != TunePhase.Checking) ? 0.05 * X(t) : amp * X(t);
+            hist.Enqueue(x); double xd = hist.Count > 7 ? hist.Dequeue() : 0;   // 70 ms rig delay
+            double y = ts.Phase == TunePhase.Checking ? 4.0 * X(t) : respPerUnit[e] * api.Intensity(e) / 100.0 * xd;
+            ts.Add(new TuneSample { T = t, InputX = x, SeatY = y, SeatLimit = TuneEffects.IsHeave(e) && ts.Phase != TunePhase.Checking ? 0.6 : 7, Laps = (int)(t / 60), Car = carAt != null ? carAt(t) : car });
+            t += 0.01;
+        }
+        return t;
+    }
+
+    static void SessionTests()
+    {
+        var targets = TargetTable.Defaults();
+        var resp = new Dictionary<TuneEffect, double>();
+        foreach (var e in TuneEffects.Order) resp[e] = 2 * targets.PerUnit[e];     // every effect twice too strong at 100 %
+
+        var api = new FakeApi(); var ts = new TuneSession(api, targets, "lotus", 0.07);
+        ts.Start();
+        DriveUntilDone(ts, api, resp);
+        Check(ts.Phase == TunePhase.Done && TuneEffects.Order.All(e => Near(api.Intensity(e), 50, 2.5)) && api.Profile.Effects.All(f => !f.Isolated),
+              $"Tune_RunsAllSixInOrder (phase {ts.Phase}, {string.Join(",", TuneEffects.Order.Select(e => api.Intensity(e).ToString("F0")))})");
+        Check(ts.Results.Count == 6 && ts.Results.Select(r => r.Effect).SequenceEqual(TuneEffects.Order), "Tune results in order");
+        Check(ts.PeakDemand > 0.7 && ts.PeakDemand < 0.85, $"Tune measures the car's peak demand with all effects on ({ts.PeakDemand:F2})");
+
+        api = new FakeApi(); ts = new TuneSession(api, targets, "lotus", 0.07); ts.Start();
+        DriveUntilDone(ts, api, resp, noInput: e => e == TuneEffect.Heave);
+        var heave = ts.Results.FirstOrDefault(r => r.Effect == TuneEffect.Heave);
+        Check(ts.Phase == TunePhase.Done && heave != null && heave.IntensityAfter == null && Near(api.Intensity(TuneEffect.Heave), 100, 1e-9) && (heave.Note ?? "").Contains("no input"),
+              "Tune_SkipsEffectWithoutInput");
+
+        api = new FakeApi(); ts = new TuneSession(api, targets, "lotus", 0.07); ts.Start();
+        DriveUntilDone(ts, api, resp, carAt: t => t < 200 ? "lotus" : "e30");
+        Check(ts.Phase == TunePhase.Aborted && (ts.AbortReason ?? "").Contains("car") && TuneEffects.Order.All(e => Near(api.Intensity(e), 100, 1e-9)) && api.Profile.Effects.All(f => !f.Isolated),
+              "Tune_CarChange_Aborts (restored, isolation off)");
+
+        api = new FakeApi { ThrowOnSetIntensityCall = 2 }; ts = new TuneSession(api, targets, "lotus", 0.07); ts.Start();
+        DriveUntilDone(ts, api, resp);
+        Check(ts.Phase == TunePhase.Aborted && api.Calls.Contains("NoIso") && api.Profile.Effects.All(f => !f.Isolated), "Tune_ApiFailureMidRun_Aborts_AndRestores");
+
+        // SimHub's intensity not quite linear: response at the new intensity is 10 % off -> one correction
+        api = new FakeApi(); ts = new TuneSession(api, targets, "lotus", 0.07); ts.Start();
+        var respNl = new Dictionary<TuneEffect, double>(resp);
+        bool first = true;
+        double t0 = 0; var X = new Func<double, double>(s => Math.Sin(2 * Math.PI * 0.11 * s) + 0.4 * Math.Sin(2 * Math.PI * 0.37 * s + 1));
+        var q = new Queue<double>(); int sets = 0;
+        while (t0 < 4000 && ts.Phase != TunePhase.Done && ts.Phase != TunePhase.Aborted)
+        {
+            var e = ts.Current; double x = (TuneEffects.IsHeave(e) ? 1.6 : 5.0 / targets.PerUnit[e]) * X(t0); q.Enqueue(x); double xd = q.Count > 7 ? q.Dequeue() : 0;
+            double i = api.Intensity(e) / 100.0;
+            double y = ts.Phase == TunePhase.Checking ? 4 * X(t0) : resp[e] * (i < 1 ? i * 1.10 : i) * xd;   // 10 % stronger than linear below 100 %
+            ts.Add(new TuneSample { T = t0, InputX = x, SeatY = y, SeatLimit = TuneEffects.IsHeave(e) && ts.Phase != TunePhase.Checking ? 0.6 : 7, Laps = (int)(t0 / 60), Car = "lotus" });
+            t0 += 0.01;
+        }
+        var sp = ts.Results.First(r => r.Effect == TuneEffect.SurgeToPitch);
+        Check(ts.Phase == TunePhase.Done && sp.SlopeAfter.HasValue && Math.Abs(sp.SlopeAfter.Value / targets.PerUnit[TuneEffect.SurgeToPitch] - 1) < 0.05 && (sp.Note ?? "").Contains("corrected"),
+              $"Tune_ConfirmOffBy10Pct_CorrectsOnce ({sp.SlopeAfter:F2}, {sp.Note})");
+
+        // recovery after a crash
+        api = new FakeApi(); var backup = api.Read();
+        api.SetIsolated("id-Heave", true); api.SetIntensity("id-Pitch", "ScalingRange", 37);
+        TuneRecovery.Restore(api, backup);
+        Check(api.Profile.Effects.All(f => !f.Isolated) && Near(api.Intensity(TuneEffect.Pitch), 100, 1e-9), "Recovery_DisablesIsolationAndRestoresIntensities");
     }
 
     static void TargetTests()
