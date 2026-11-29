@@ -44,14 +44,14 @@ static partial class CoreTests
 
     // Drive the AI: 100 Hz samples, one lap every 60 s. respPerUnit[e] at 100 % intensity; inputs reach seat ~5° at target.
     static double DriveUntilDone(TuneSession ts, FakeApi api, Dictionary<TuneEffect, double> respPerUnit, double maxSec = 4000, string car = "lotus",
-                                 Func<TuneEffect, bool> noInput = null, Func<double, string> carAt = null)
+                                 Func<TuneEffect, bool> noInput = null, Func<double, string> carAt = null, double ampScale = 1)
     {
         double t = 0; var X = new Func<double, double>(s => Math.Sin(2 * Math.PI * 0.11 * s) + 0.4 * Math.Sin(2 * Math.PI * 0.37 * s + 1));
         var hist = new Queue<double>();
         while (t < maxSec && (ts.Phase == TunePhase.Measuring || ts.Phase == TunePhase.Confirming || ts.Phase == TunePhase.Checking))
         {
             var e = ts.Current;
-            double amp = TuneEffects.IsHeave(e) ? 1.6 : 5.0 / ts.Targets.PerUnit[e];   // input that gives ~5° (heave 0.4 g) at the target
+            double amp = ampScale * (TuneEffects.IsHeave(e) ? 1.6 : 5.0 / ts.Targets.PerUnit[e]);   // input that gives ~5° (heave 0.4 g) at the target
             double x = (noInput != null && noInput(e) && ts.Phase != TunePhase.Checking) ? 0.05 * X(t) : amp * X(t);
             hist.Enqueue(x); double xd = hist.Count > 7 ? hist.Dequeue() : 0;   // 70 ms rig delay
             double y = ts.Phase == TunePhase.Checking ? 4.0 * X(t) : respPerUnit[e] * api.Intensity(e) / 100.0 * xd;
@@ -146,6 +146,14 @@ static partial class CoreTests
             api = new FakeApi(); ts = new TuneSession(api, targets, "lotus", 0.07); ts.Start();
             DriveUntilDone(ts, api, neg);
             Check(ts.Phase == TunePhase.Done && Near(api.Intensity(TuneEffect.Pitch), 50, 2.5), "Tune_OppositeSignConvention_TunesMagnitude");
+        }
+
+        // small signals (car body pitch/roll of 1-2° → seat ~1.3° peak at the target) are still measured and confirmed
+        {
+            api = new FakeApi(); ts = new TuneSession(api, targets, "lotus", 0.07); ts.Start();
+            DriveUntilDone(ts, api, resp, ampScale: 0.25);
+            var pr = ts.Results.First(r => r.Effect == TuneEffect.Pitch);
+            Check(ts.Phase == TunePhase.Done && Near(api.Intensity(TuneEffect.Pitch), 50, 2.5) && pr.SlopeAfter.HasValue, "Tune_SmallSeatSignal_StillMeasuredAndConfirmed");
         }
 
         // effect with two ranges (Surge to pitch: acceleration / deceleration): both scaled by the same factor

@@ -27,7 +27,7 @@ namespace SimSpares.AdaptiveMotion
             intro.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(0xF3, 0xF5, 0xF1)), Margin = new Thickness(0, 4, 0, 0),
                 Text = "Start a session with the car on track in AI mode, then press Start tune. The plugin switches SimHub's platform effects to " +
                        "isolation one at a time (Surge, Sway, Pitch, Roll, Heave, Traction loss), measures the seat for two laps and sets the effect's " +
-                       "strength so every car gives the same cue per g. One check lap with all effects follows. About 15 to 20 minutes. " +
+                       "strength so every car gives the same cue per g. One check lap with all effects follows. About 30 minutes (each step ends after its laps or 3 minutes). " +
                        "You may sit in the rig as when driving; Stop (or closing the game) puts SimHub's effects back as they were." });
             root.Children.Add(new Border { Child = intro, Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 0, 6), CornerRadius = new CornerRadius(2),
                 BorderThickness = new Thickness(2), BorderBrush = new SolidColorBrush(Color.FromRgb(0x26, 0x2B, 0x27)), Background = new SolidColorBrush(Color.FromRgb(0x17, 0x1B, 0x19)) });

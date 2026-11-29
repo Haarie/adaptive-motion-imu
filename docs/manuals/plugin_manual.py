@@ -342,6 +342,7 @@ body += [PageBreak(), H1("12  Motion auto-tune"),
            "After the six effects one check lap runs with everything on. It records how much of the rig's travel the car used.",
            "The result is stored for this car. Next time you load the car, the plugin sets its strengths in SimHub by itself; an untuned car "
            "gets SimHub's own profile values back."]),
+    P("A full tune takes about 30 minutes: each measurement ends after two laps or 3 minutes, each confirmation after one lap or 1.5 minutes."),
     table([["Effect", "Game signal", "Seat measurement", "Target (default)"],
            ["Surge to pitch", "longitudinal acceleration (g)", "seat pitch", "3.3 °/g"],
            ["Sway to roll", "lateral acceleration (g)", "seat roll", "3.6 °/g"],

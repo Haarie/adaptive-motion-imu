@@ -149,7 +149,7 @@ namespace SimSpares.AdaptiveMotion.Core
             {
                 if (Phase == TunePhase.Checking) { Phase = TunePhase.Done; return; }
                 double target = Targets.PerUnit[Current];
-                var fit = EffectFit.Fit(_x.ToArray(), _y.ToArray(), _t.ToArray(), _lag, 0.25 * _limit, 0.80 * _limit);
+                var fit = EffectFit.Fit(_x.ToArray(), _y.ToArray(), _t.ToArray(), _lag, 0.10 * _limit, 0.80 * _limit);   // from 0.7° (at 7°): body pitch/roll is small
                 // Game and IMU sign conventions differ per effect (and SimHub may be set to invert one on purpose):
                 // the tune sets the size of the response and leaves its direction to SimHub.
                 double slope = fit == null ? double.NaN : Math.Abs(fit.Slope);

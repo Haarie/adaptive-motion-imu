@@ -79,6 +79,7 @@ namespace SimSpares.AdaptiveMotion
             }
             if (Verifying || CentreRunning) b.Add("a test or centre capture is running");
             if (Tuning) b.Add("a tune is already running");
+            else if (_tune != null && _tune.Phase == TunePhase.Idle) b.Add("a tune is starting");   // second click before the worker started it
             return b;
         }
 
