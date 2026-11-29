@@ -107,6 +107,19 @@ namespace SimSpares.AdaptiveMotion
                 Note(string.Format("Parked pose learned: pitch {0:F2}°, roll {1:F2}°", p, r));
                 LevelHistory("park pose learned", p, r);
             };
+            Park.SetTrim(Settings.ZeroTrimPitchDeg, Settings.ZeroTrimRollDeg);
+            Estimator.SetZeroTrim(Settings.ZeroTrimPitchDeg, Settings.ZeroTrimRollDeg);
+            Park.TrimUpdated += (tp, tr, dp, dr) =>
+            {
+                Estimator.SetZeroTrim(tp, tr);
+                Settings.ZeroTrimPitchDeg = tp; Settings.ZeroTrimRollDeg = tr;
+                SaveSettings();
+                LevelHistory("zero corrected", dp, dr);
+                if (Math.Abs(dp) > 0.05 || Math.Abs(dr) > 0.05)
+                    Note(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "Zero corrected at park: pitch {0:+0.00;-0.00}°, roll {1:+0.00;-0.00}° (total {2:+0.00;-0.00}° / {3:+0.00;-0.00}°, IMU {4})",
+                        dp, dr, tp, tr, double.IsNaN(_imuTempC) ? "?" : _imuTempC.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " °C"));
+            };
             Park.Checked += (dev, shifted) =>
             {
                 LevelHistory(shifted ? "park check: SHIFTED" : "park check: ok", Park.LastPitchDeg, Park.LastRollDeg);
@@ -774,6 +787,8 @@ namespace SimSpares.AdaptiveMotion
                 // angles are now measured against a new level: the stored parked pose is meaningless
                 Settings.ParkReferenceLearned = false; Settings.ParkSeatedLearned = false;
                 Park.ClearReference();
+                Settings.ZeroTrimPitchDeg = Settings.ZeroTrimRollDeg = 0;   // the new level absorbs the drift
+                Park.SetTrim(0, 0); Estimator.SetZeroTrim(0, 0);
                 SyncSeatedParkReference();
                 SaveSettings();
                 Note(string.Format("Level captured: pitch {0:F2}°, roll {1:F2}°", Settings.LevelPitchDeg, Settings.LevelRollDeg));
@@ -907,6 +922,8 @@ namespace SimSpares.AdaptiveMotion
             this.AttachDelegate("Park.State", () => Park.State.ToString());
             this.AttachDelegate("Park.ReferenceLearned", () => Park.HasReference);
             this.AttachDelegate("Park.DeviationDeg", () => double.IsNaN(Park.LastDeviationDeg) ? -1 : Math.Round(Park.LastDeviationDeg, 2));
+            this.AttachDelegate("Park.ZeroTrimPitchDeg", () => Park.TrimPitchDeg);
+            this.AttachDelegate("Park.ZeroTrimRollDeg", () => Park.TrimRollDeg);
             this.AttachDelegate("Park.MountShifted", () => Park.MountShifted);
             this.AttachDelegate("Proxy.Forwarded", () => Proxy.Forwarded);
             this.AttachDelegate("Proxy.Active", () => ProxyActive);
@@ -1067,9 +1084,10 @@ namespace SimSpares.AdaptiveMotion
                 "Adaptive Motion IMU log - Sim-Spares",
                 "started " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", inv) + (tag.Length > 0 ? "  " + tag.Replace("_", " / ") : ""),
                 "device " + _deviceInfo,
-                string.Format(inv, "mode {0}, adaptive {1}, level captured {2} (pitch {3:F2}, roll {4:F2}), driver offset {6}, rate {5} Hz",
+                string.Format(inv, "mode {0}, adaptive {1}, level captured {2} (pitch {3:F2}, roll {4:F2}), zero trim {7}, driver offset {6}, rate {5} Hz",
                     Settings.Mode, Settings.AdaptiveEnabled, Settings.LevelCaptured, Settings.LevelPitchDeg, Settings.LevelRollDeg, Settings.LogRateHz,
-                    Settings.DriverOffsetCaptured ? string.Format(inv, "pitch {0:F2}, roll {1:F2} (applied while the game runs)", Settings.DriverOffsetPitchDeg, Settings.DriverOffsetRollDeg) : "none"),
+                    Settings.DriverOffsetCaptured ? string.Format(inv, "pitch {0:F2}, roll {1:F2} (applied while the game runs)", Settings.DriverOffsetPitchDeg, Settings.DriverOffsetRollDeg) : "none",
+                    string.Format(inv, "pitch {0:F2}, roll {1:F2} (from park checks)", Park.TrimPitchDeg, Park.TrimRollDeg)),
                 string.Format(inv, "limits pitch {0} roll {1} deg, rate {2} deg/s, heave {3} g, cue {4} g, vib {5} g, knee {6}, min gain {7}, impact {8} g, trip {9}/{10} deg",
                     c.PitchLimitDeg, c.RollLimitDeg, c.RateLimitDps, c.HeaveLimitG, c.CueLimitG, c.VibLimitG, c.Knee, c.MinGain, c.ImpactG, c.PitchHardDeg, c.RollHardDeg),
                 "flags: 1 I2C error, 2 gyro calibrated, 4 accel sat, 8 gyro sat, 16 clone IMU, 32 frames dropped, 64 tilt correction gated, 128 still",

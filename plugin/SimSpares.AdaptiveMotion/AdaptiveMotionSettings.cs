@@ -29,6 +29,8 @@ namespace SimSpares.AdaptiveMotion
         public double LevelPitchDeg = 0;
         // Driver offset: seat attitude with the driver seated, relative to the empty-rig level (applied while driving)
         public bool DriverOffsetCaptured = false;
+        // Zero trim (sensor drift corrected at park checks; separate from the level so the verification stays valid)
+        public double ZeroTrimPitchDeg = 0, ZeroTrimRollDeg = 0;
         public double DriverOffsetPitchDeg = 0, DriverOffsetRollDeg = 0;
         public double LevelRollDeg = 0;
         public int DeviceDlpf = 3;

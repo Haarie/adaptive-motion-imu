@@ -52,6 +52,8 @@ namespace SimSpares.AdaptiveMotion
             root.Children.Add(Row("Device output divider (500/n Hz)", IntBox(s.DeviceOutputDivider, v => s.DeviceOutputDivider = v)));
             root.Children.Add(Row("Learn gyro bias whenever still", Check(s.AutoGyroCal, v => s.AutoGyroCal = v)));
             root.Children.Add(Row("Park check tolerance (deg)", Num(s.Park.ToleranceDeg, v => s.Park.ToleranceDeg = v)));
+            root.Children.Add(Row("Correct the sensor zero at every park check", Check(s.Park.ZeroTrimEnabled, v => s.Park.ZeroTrimEnabled = v)));
+            root.Children.Add(Row("Largest zero correction (deg)", Num(s.Park.ZeroTrimMaxDeg, v => s.Park.ZeroTrimMaxDeg = Math.Max(0.2, Math.Min(3, v)))));
             root.Children.Add(Buttons(
                 Btn("Capture level here (rig active at its centre (not parked))", () => _p.StartLevelCapture()),
                 Btn("Re-learn parked pose", () => _p.RelearnParkPose()),

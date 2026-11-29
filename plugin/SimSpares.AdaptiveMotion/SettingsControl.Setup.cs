@@ -134,6 +134,8 @@ namespace SimSpares.AdaptiveMotion
                     if (!s.LevelCaptured) return Todo("Capture the level with the rig EMPTY.");
                     string lvl = string.Format(CultureInfo.InvariantCulture, "Neutral {0}; level pitch {1:F2}°, roll {2:F2}° (empty rig)",
                         string.Join(" / ", s.Neutral.Select(v => v.ToString("F0", CultureInfo.InvariantCulture))), s.LevelPitchDeg, s.LevelRollDeg);
+                    if (Math.Abs(_p.Park.TrimPitchDeg) > 0.005 || Math.Abs(_p.Park.TrimRollDeg) > 0.005)
+                        lvl += string.Format(CultureInfo.InvariantCulture, "; zero corrected at park {0:+0.00;-0.00}° / {1:+0.00;-0.00}°", _p.Park.TrimPitchDeg, _p.Park.TrimRollDeg);
                     if (!s.DriverOffsetCaptured) return Done(lvl + ". Optional: sit in the seat and capture the driver offset.");
                     return Done(lvl + string.Format(CultureInfo.InvariantCulture, "; driver offset pitch {0:+0.00;-0.00}°, roll {1:+0.00;-0.00}°.", s.DriverOffsetPitchDeg, s.DriverOffsetRollDeg));
                 },

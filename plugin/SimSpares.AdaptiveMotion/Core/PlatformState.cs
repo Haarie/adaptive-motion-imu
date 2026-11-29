@@ -34,6 +34,10 @@ namespace SimSpares.AdaptiveMotion.Core
         /// <see cref="DriverOffsetActive"/> is set (driving), so the driver's normal position reads 0°.
         /// </summary>
         public void SetDriverOffset(double pitchDeg, double rollDeg) { _drvPitch = pitchDeg; _drvRoll = rollDeg; }
+
+        private double _trimPitch, _trimRoll;
+        /// <summary>Zero trim from the park checks (sensor drift), subtracted from every reading.</summary>
+        public void SetZeroTrim(double pitchDeg, double rollDeg) { _trimPitch = pitchDeg; _trimRoll = rollDeg; }
         public bool DriverOffsetActive { get => _driverActive; set => _driverActive = value; }
 
         public void SetMounting(Axis sensorForward, Axis sensorUp)
@@ -100,8 +104,8 @@ namespace SimSpares.AdaptiveMotion.Core
 
             return new PlatformState
             {
-                PitchDeg = rawPitch - _refPitch - (_driverActive ? _drvPitch : 0),
-                RollDeg = WrapDeg(rawRoll - _refRoll - (_driverActive ? _drvRoll : 0)),
+                PitchDeg = rawPitch - _refPitch - _trimPitch - (_driverActive ? _drvPitch : 0),
+                RollDeg = WrapDeg(rawRoll - _refRoll - _trimRoll - (_driverActive ? _drvRoll : 0)),
                 PitchRateDps = -gyr[1],
                 RollRateDps = gyr[0],
                 YawRateDps = gyr[2],

@@ -330,7 +330,7 @@ static class CoreTests
     // ---------------------------------------------------------------------------------------
     static void ParkTests()
     {
-        var pm = new ParkMonitor(new ParkSettings());
+        var pm = new ParkMonitor(new ParkSettings { ZeroTrimEnabled = false });
         double t = 0;
         double learnedP = double.NaN; int checks = 0; bool lastShifted = false;
         pm.ReferenceLearned += (p, r) => learnedP = p;
@@ -368,7 +368,7 @@ static class CoreTests
         Check(pm.HasReference && Near(pm.RefPitchDeg, -2.0, 1e-6), "re-learn after clear, " + pm.RefPitchDeg);
 
         // driver still seated after a session: ~0.55 deg of seat flex is learned as the seated pose, not a warning
-        var pm3 = new ParkMonitor(new ParkSettings()); double t3 = 0; int seatedLearned = 0, warns = 0;
+        var pm3 = new ParkMonitor(new ParkSettings { ZeroTrimEnabled = false }); double t3 = 0; int seatedLearned = 0, warns = 0;
         pm3.SeatedReferenceLearned += (p, r) => seatedLearned++;
         pm3.Checked += (d, sh) => { if (sh) warns++; };
         Action<double, bool> park3 = (pitch, after) =>
@@ -389,7 +389,7 @@ static class CoreTests
         Check(warns == 2 && pm3.MountShifted && seatedLearned == 1, "large offset after a session still warns");
 
         // known driver offset: seated pose comes from it, nothing learned; the empty pose is not learned right after a session
-        var pm4 = new ParkMonitor(new ParkSettings()) { LearnSeated = false }; double t4 = 0; int learned4 = 0, seated4 = 0, warn4 = 0;
+        var pm4 = new ParkMonitor(new ParkSettings { ZeroTrimEnabled = false }) { LearnSeated = false }; double t4 = 0; int learned4 = 0, seated4 = 0, warn4 = 0;
         pm4.ReferenceLearned += (p, r) => learned4++; pm4.SeatedReferenceLearned += (p, r) => seated4++; pm4.Checked += (d, sh) => { if (sh) warn4++; };
         Action<double, bool> park4 = (pitch, after) =>
         {
@@ -407,7 +407,7 @@ static class CoreTests
         Check(warn4 == 1 && seated4 == 0, "with a known offset nothing is learned and a shift warns");
 
         // standing still while something commands motion (SimHub's motion test holding 6°) is not a park
-        var pm5 = new ParkMonitor(new ParkSettings()); double t5 = 0; int chk5 = 0; pm5.Checked += (d, sh) => chk5++;
+        var pm5 = new ParkMonitor(new ParkSettings { ZeroTrimEnabled = false }); double t5 = 0; int chk5 = 0; pm5.Checked += (d, sh) => chk5++;
         pm5.SetReference(0, 0); pm5.CommandActive = true;
         for (int i = 0; i < 1500; i++) { t5 += 0.004; pm5.Update(new PlatformState { PitchDeg = 6, TimeSec = t5, Flags = ImuFlags.Still }, false); }
         Check(chk5 == 0 && !pm5.MountShifted, "no park check while motion is commanded");
@@ -429,8 +429,30 @@ static class CoreTests
         Check(!ns.Parked && ns.Blocker() == null && ns.Describe().Contains("ONLINE"), "nullCAT online status");
         Check(NullcatStatus.Unreachable("timeout", 1).Blocker() == null, "unreachable nullCAT blocks nothing");
 
+        // zero trim: sensor drift corrected at park checks, a real shift beyond the max still warns
+        var pt = new ParkMonitor(new ParkSettings { ZeroTrimEnabled = true }); double tt = 0; int warnT = 0, trimN = 0;
+        pt.Checked += (d, sh) => { if (sh) warnT++; }; pt.TrimUpdated += (a, b, c, e) => trimN++;
+        Action<double> parkT = (meas) =>   // meas = sensor reading (relative to level) BEFORE the trim, like the estimator gives it after subtracting the current trim
+        {
+            for (int i = 0; i < 500; i++) { tt += 0.004; pt.Update(new PlatformState { TimeSec = tt }, false); }
+            for (int i = 0; i < 1250; i++) { tt += 0.004; pt.Update(new PlatformState { PitchDeg = meas - pt.TrimPitchDeg, TimeSec = tt, Flags = ImuFlags.Still }, false); }
+        };
+        parkT(0.01);                                    // learns the reference (0.01)
+        parkT(-0.55);                                   // warm-up drift 0.56° nose-down: corrected, no warning
+        Check(warnT == 0 && trimN == 1 && Near(pt.TrimPitchDeg, -0.56, 0.01) && !pt.MountShifted, $"warm-up drift corrected (trim {pt.TrimPitchDeg:F2})");
+        parkT(-0.85);                                   // further 0.3°: trim -0.86
+        Check(warnT == 0 && Near(pt.TrimPitchDeg, -0.86, 0.01), "drift accumulates in the trim");
+        parkT(-0.86);                                   // no change
+        Check(trimN == 2 || trimN == 3, "tiny differences do not spam");
+        parkT(2.5);                                     // 3.4° from the reference: total beyond 1.5°: real shift, not corrected
+        Check(warnT == 1 && pt.MountShifted && Near(pt.TrimPitchDeg, -0.86, 0.01), "a real shift warns and is not corrected");
+        // estimator applies the trim
+        var et = new PlatformEstimator(); et.SetLevelReference(0, 0); et.SetZeroTrim(-0.5, 0);
+        var stt = et.Update(FrameFromEuler(0, 0.5), 0);
+        Check(Near(stt.PitchDeg, 0, 0.02), $"estimator subtracts the zero trim ({stt.PitchDeg:F2})");
+
         // brief stillness shorter than settle + average never completes a check
-        var pm2 = new ParkMonitor(new ParkSettings()); double t2 = 0; int c2 = 0;
+        var pm2 = new ParkMonitor(new ParkSettings { ZeroTrimEnabled = false }); double t2 = 0; int c2 = 0;
         pm2.ReferenceLearned += (p, r) => c2++;
         for (int k = 0; k < 10; k++)
         {

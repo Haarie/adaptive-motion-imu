@@ -9,6 +9,8 @@ namespace SimSpares.AdaptiveMotion.Core
         public double ToleranceDeg = 0.5;    // parked pose may differ this much from the reference
         public double SeatedMaxDeg = 1.5;    // a driver in the seat may tilt the parked pose up to this much (seat/frame flex)
         public double AfterSessionSec = 180; // a park this soon after a game session is assumed to have the driver still seated
+        public bool ZeroTrimEnabled = true;  // correct the sensor's zero at every park check (the parked rig is the reference)
+        public double ZeroTrimMaxDeg = 1.5;  // total correction allowed; beyond this it is reported as a shift, not corrected
     }
 
     public enum ParkState { Moving, Settling, Measuring, Parked }
@@ -40,6 +42,16 @@ namespace SimSpares.AdaptiveMotion.Core
         public double SeatedRollDeg { get; private set; }
         /// <summary>Set by the caller: true while this park follows a game session closely (driver probably seated).</summary>
         public bool AfterSession { get; set; }
+        /// <summary>
+        /// Zero trim: sensor drift (warm-up, slow creep) corrected at park checks. The caller subtracts it from the measured
+        /// pitch/roll; the park pose itself is mechanically repeatable (homing ≈ 0.2 mm), so it is the reference.
+        /// </summary>
+        public double TrimPitchDeg { get; private set; }
+        public double TrimRollDeg { get; private set; }
+        public void SetTrim(double pitchDeg, double rollDeg) { TrimPitchDeg = pitchDeg; TrimRollDeg = rollDeg; }
+        /// <summary>Zero trim changed by a park check: new total (pitch, roll) and the correction just applied (pitch, roll).</summary>
+        public event Action<double, double, double, double> TrimUpdated;
+
         /// <summary>Set by the caller while something commands motion (SimHub sending, a test): the rig is then not parked, even if it stands still.</summary>
         public bool CommandActive { get; set; }
         /// <summary>When false, the seated pose is never learned automatically (it comes from the captured driver offset).</summary>
@@ -127,6 +139,22 @@ namespace SimSpares.AdaptiveMotion.Core
             }
             LastWasSeated = dSeated < dEmpty;
             LastDeviationDeg = Math.Min(dEmpty, dSeated);
+            // Zero trim: the reading is off the (mechanically repeatable) parked pose by dp/dr; take it into the trim
+            // as long as the total stays within ZeroTrimMaxDeg. Larger: a real shift, reported, not corrected.
+            if (_s.ZeroTrimEnabled)
+            {
+                double dp = LastPitchDeg - (LastWasSeated ? SeatedPitchDeg : RefPitchDeg);
+                double dr = LastRollDeg - (LastWasSeated ? SeatedRollDeg : RefRollDeg);
+                double tp = TrimPitchDeg + dp, tr = TrimRollDeg + dr;
+                if (Dist(tp, tr) <= _s.ZeroTrimMaxDeg)
+                {
+                    TrimPitchDeg = tp; TrimRollDeg = tr;
+                    if (Dist(dp, dr) > 0.005) TrimUpdated?.Invoke(tp, tr, dp, dr);
+                    MountShifted = false;
+                    Checked?.Invoke(LastDeviationDeg, false);
+                    return;
+                }
+            }
             MountShifted = LastDeviationDeg > _s.ToleranceDeg;   // latched until the next park check or a reset
             Checked?.Invoke(LastDeviationDeg, MountShifted);
         }
