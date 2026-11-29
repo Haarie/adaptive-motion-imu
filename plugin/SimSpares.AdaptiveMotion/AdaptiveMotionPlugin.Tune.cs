@@ -215,6 +215,27 @@ namespace SimSpares.AdaptiveMotion
             if (n > 0) Note((Settings.Tune.Cars.ContainsKey(car) ? "Tuned motion strengths applied for " : "Profile motion strengths restored for untuned car ") + car);
         }
 
+        public string CarName => _carName ?? "";
+        public string TrackName => _trackName ?? "";
+        public bool GameRunning => _gameRunning;
+
+        /// <summary>UI: forget a car's tune (it gets the profile's own strengths next time it is loaded).</summary>
+        public void DeleteCar(string car)
+        {
+            if (!Settings.Tune.Cars.Remove(car)) return;
+            SaveSettings();
+            if (car == _carName) { _appliedCar = null; if (Settings.Tune.BaseIntensities.Count > 0) _tuneWork.Add(() => ApplyCar(car)); }
+        }
+
+        /// <summary>UI: a target changed; tuned cars follow it, the loaded car right away.</summary>
+        public void SetTuneTarget(TuneEffect e, double value)
+        {
+            Settings.Tune.SetTarget(e, value);
+            SaveSettings();
+            string car = _carName;
+            if (!string.IsNullOrEmpty(car) && Settings.Tune.Cars.ContainsKey(car) && !Tuning) _tuneWork.Add(() => ApplyCar(car));
+        }
+
         /// <summary>UI: accept the scale proposal (or any factor) for every car and the targets.</summary>
         public void ScaleAllCars(double f)
         {

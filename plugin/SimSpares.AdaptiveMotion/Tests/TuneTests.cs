@@ -76,6 +76,14 @@ static partial class CoreTests
         snap.Effects.Add(new EffectState { Name = "Surge to pitch", EffectId = "s", Ranges = new List<RangeState> { new RangeState { Id = "Neg", Pct = 41 }, new RangeState { Id = "Pos", Pct = 38 } } });
         var d = CarSetupStore.FromSnapshot(snap);
         Check(d.Count == 2 && Near(d["Surge to pitch|Pos"], 38, 1e-9), "FromSnapshot keys effect|range");
+
+        var st2 = new CarSetupStore();
+        st2.Cars["a"] = new CarSetup { IntensityByEffectName = new Dictionary<string, double> { { "Surge to pitch|Neg", 40 }, { "Surge to pitch|Pos", 30 }, { "Pitch|ScalingRange", 80 } } };
+        double old = st2.Targets.PerUnit[TuneEffect.SurgeToPitch];
+        st2.SetTarget(TuneEffect.SurgeToPitch, old * 1.5);
+        var a = st2.Cars["a"].IntensityByEffectName;
+        Check(Near(a["Surge to pitch|Neg"], 60, 1e-9) && Near(a["Surge to pitch|Pos"], 45, 1e-9) && Near(a["Pitch|ScalingRange"], 80, 1e-9)
+              && Near(st2.Targets.PerUnit[TuneEffect.SurgeToPitch], old * 1.5, 1e-9), "SetTarget_ScalesThatEffectInAllTunedCars");
     }
 
     static void SessionTests()

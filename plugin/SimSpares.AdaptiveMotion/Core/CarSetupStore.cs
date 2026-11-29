@@ -38,6 +38,22 @@ namespace SimSpares.AdaptiveMotion.Core
                 foreach (var k in c.IntensityByEffectName.Keys.ToList()) c.IntensityByEffectName[k] *= f;
         }
 
+        /// <summary>
+        /// New target for one effect: every tuned car's strengths for that effect scale with it (SimHub's strength is
+        /// close to linear), so tuned cars follow the table without a re-tune.
+        /// </summary>
+        public void SetTarget(TuneEffect e, double value)
+        {
+            if (!(value > 0)) return;
+            double old = Targets.PerUnit.TryGetValue(e, out var o) ? o : double.NaN;
+            Targets.PerUnit[e] = value;
+            if (!(old > 0)) return;
+            string prefix = TuneEffects.SimHubName(e) + "|";
+            foreach (var c in Cars.Values)
+                foreach (var k in c.IntensityByEffectName.Keys.Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList())
+                    c.IntensityByEffectName[k] *= value / old;
+        }
+
         public static Dictionary<string, double> FromSnapshot(ProfileSnapshot snap)
         {
             var d = new Dictionary<string, double>();

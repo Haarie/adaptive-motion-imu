@@ -175,7 +175,7 @@ namespace SimSpares.AdaptiveMotion
             Margin = new Thickness(0, 3, 0, 3), VerticalContentAlignment = VerticalAlignment.Center, Cursor = Cursors.Hand,
         };
 
-        private static Button MakeButton(string text, bool primary)
+        internal static Button MakeButton(string text, bool primary)
         {
             // flat button with our own template (the default WPF chrome ignores the colours on hover)
             var fac = new FrameworkElementFactory(typeof(Border), "bd");
