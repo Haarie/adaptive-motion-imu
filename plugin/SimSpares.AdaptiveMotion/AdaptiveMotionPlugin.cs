@@ -12,7 +12,7 @@ namespace SimSpares.AdaptiveMotion
     [PluginDescription("Closed-loop motion: an MPU-6050 on the seat measures what the rig really does and adapts motion gains.")]
     [PluginAuthor("Haarie / Sim-Spares")]
     [PluginName("Adaptive Motion (IMU)")]
-    public class AdaptiveMotionPlugin : IPlugin, IDataPlugin, IWPFSettingsV2
+    public partial class AdaptiveMotionPlugin : IPlugin, IDataPlugin, IWPFSettingsV2
     {
         public PluginManager PluginManager { get; set; }
         public AdaptiveMotionSettings Settings { get; private set; }
@@ -159,10 +159,12 @@ namespace SimSpares.AdaptiveMotion
             Controller.ImpactDetected += () => { this.TriggerEvent("Impact"); LogEvent("IMPACT"); };
 
             RegisterProperties();
+            AttachTuneProperties();
             RegisterActionsAndEvents();
             ApplySettings();
             CheckSimHubMotionAtStart();
             SyncControllerLimits();
+            TuneInit();
             Note("Initialised, plugin " + UpdateService.InstalledPluginVersion);
             if (Settings.UpdateCheckOnStart)
                 System.Threading.Tasks.Task.Delay(15000).ContinueWith(_ => CheckForUpdates());
@@ -207,7 +209,7 @@ namespace SimSpares.AdaptiveMotion
 
         /// <summary>Gains are applied to UDP packets only when every precondition holds.</summary>
         public bool ProxyActive => Settings.Mode == ApplyMode.UdpProxy && Settings.AdaptiveEnabled
-                                   && Settings.LevelCaptured && VerificationValid && !Verifying && !CentreRunning;
+                                   && Settings.LevelCaptured && VerificationValid && !Verifying && !CentreRunning && !Tuning;
 
         // ======================================================================================
         // Verification (static test: commanded pose vs measured seat attitude)
@@ -813,6 +815,7 @@ namespace SimSpares.AdaptiveMotion
             if (Verifying && !Proxy.Running) { lock (VerifyLock) { _lastRun = _verifyRun; _verifyRun = null; } Note("Verification stopped: the proxy stopped"); }
             FinishVerificationIfDone();
             FinishCentreIfDone();
+            TuneTick(now);
             double tnow = ImuSerialLink.NowSec;
             if (Imu.Connected && tnow >= _nextDiagSec)
             {
@@ -860,6 +863,7 @@ namespace SimSpares.AdaptiveMotion
 
         public void End(PluginManager pluginManager)
         {
+            TuneEnd();
             lock (VerifyLock) _verifyRun = null;
             Proxy.EndOverride();
             Logger.Stop();
@@ -1182,6 +1186,7 @@ namespace SimSpares.AdaptiveMotion
             _gSurge = Num(Prop(nd, "AccelerationSurge"));
             _gSway = Num(Prop(nd, "AccelerationSway"));
             _gHeave = Num(Prop(nd, "AccelerationHeave"));
+            ReadTuneGameData(nd);
         }
 
         // ======================================================================================

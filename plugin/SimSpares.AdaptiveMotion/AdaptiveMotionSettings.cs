@@ -60,6 +60,10 @@ namespace SimSpares.AdaptiveMotion
         public bool NullcatApiEnabled = true;    // read /api/status (read-only)
         public string NullcatHost = "";          // empty = the controller address above
         public int NullcatPort = 8080;
+        // --- motion auto-tune ----------------------------------------------------------------
+        public CarSetupStore Tune = new CarSetupStore();
+        public bool TuneInProgress;                  // set while a tune runs; on start-up a true value means: restore TuneBackup
+        public ProfileSnapshot TuneBackup;           // the SimHub effects as they were before the tune
         public bool NullcatAutoUnpark = false;   // send /api/unpark when a test or centre capture starts (after the safety dialog)
         public PacketLayout Packet = new PacketLayout();
         public ActuatorLayout Actuators = ActuatorLayout.GlobalOnly;

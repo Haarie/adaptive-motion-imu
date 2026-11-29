@@ -177,6 +177,7 @@ namespace SimSpares.AdaptiveMotion
             tabs.Items.Add(liveTab);
             tabs.Items.Add(setupTab);
             tabs.Items.Add(_verifyTab);
+            tabs.Items.Add(new TabItem { Header = "Tune", Content = BuildTuneTab() });
             tabs.Items.Add(new TabItem { Header = "Advanced", Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
             tabs.Items.Add(new TabItem { Header = "Update", Content = BuildUpdateTab() });
             tabs.SelectedItem = firstRun ? setupTab : liveTab;
@@ -218,6 +219,7 @@ namespace SimSpares.AdaptiveMotion
             _msg.Text = _p.LastMessage;
             RefreshUpdateTab();
             RefreshSetupAndVerify();
+            RefreshTuneTab();
 
             var lg = _p.Logger;
             string lbl = lg.Active ? "Stop log" : "Start log";

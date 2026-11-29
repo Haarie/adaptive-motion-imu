@@ -33,6 +33,7 @@ body = [H1("Contents"), toc_block([
     ("Data logging", "session CSV files and the level history"),
     ("Updates", "plugin and firmware from the Update tab"),
     ("Dashboards and controls", "properties, actions, events"),
+    ("Motion auto-tune", "SimHub's effect strengths per car, measured in AI laps"),
     ("Troubleshooting", "common problems"),
     ("Safety", "what the plugin is and is not"),
 ])]
@@ -329,8 +330,46 @@ body += [PageBreak(), H1("11  Dashboards and controls"),
           [0.48, 0.52], mono_cols=(0,)),
 ]
 
-# 12 troubleshooting
-body += [PageBreak(), H1("12  Troubleshooting"),
+# 12 tune
+body += [PageBreak(), H1("12  Motion auto-tune"),
+    P("The Tune tab sets the strength of SimHub's six platform effects (Surge to pitch, Sway to roll, Pitch, Roll, Heave, Rear traction "
+      "loss to roll) for the car you have loaded, so that every car gives the same cue per g: a hard stop feels as strong in a GT car "
+      "as in a touring car. It measures through the IMU box, so the verification must have passed first."),
+    steps(["Start Assetto Corsa (or another game) with the car on track in <b>AI mode</b>. You may sit in the rig as when driving.",
+           "On the <b>Tune</b> tab press <b>START TUNE</b>. If something is missing (game, car, verification, IMU, nullCAT parked) a window lists it.",
+           "The plugin switches one effect to <i>isolation</i> in SimHub (the other effects off), measures the seat for two laps, sets the "
+           "strength, confirms it for one lap (one correction if it is more than 5 % off), then moves to the next effect.",
+           "After the six effects one check lap runs with everything on. It records how much of the rig's travel the car used.",
+           "The result is stored for this car. Next time you load the car, the plugin sets its strengths in SimHub by itself; an untuned car "
+           "gets SimHub's own profile values back."]),
+    P("A full tune takes about 30 minutes: each measurement ends after two laps or 3 minutes, each confirmation after one lap or 1.5 minutes."),
+    table([["Effect", "Game signal", "Seat measurement", "Target (default)"],
+           ["Surge to pitch", "longitudinal acceleration (g)", "seat pitch", "3.3 °/g"],
+           ["Sway to roll", "lateral acceleration (g)", "seat roll", "3.6 °/g"],
+           ["Pitch / Roll", "car body pitch / roll (°)", "seat pitch / roll", "1.0 °/°"],
+           ["Heave", "vertical acceleration (g)", "seat heave cue", "0.25 g/g"],
+           ["Rear traction loss to roll", "yaw rate not explained by lateral acceleration (°/s)", "seat roll", "0.10 °/(°/s)"]],
+          [0.22, 0.36, 0.2, 0.22], mono_cols=(3,)),
+    P("The surge and sway targets come from logged laps (E30 and Lotus Evora at Zolder and Spa): the hardest 1 % of braking and cornering "
+      "uses 85 % of a 7° limit. The targets are the same for every car and can be edited on the tab; a change is applied to every tuned "
+      "car right away. The tune sets how strong an effect is, never its direction: inverting an effect stays a SimHub setting."),
+    H2("When the rig runs out of room"),
+    P("If the check lap used more than 85 % of the travel, the tab proposes a scale (for example <i>scale all cars and targets to 90 %</i>). "
+      "<b>Apply scale to all cars</b> lowers every car and the targets by that factor, so all cars stay alike and inside the limits."),
+    H2("Stop, abort and recovery"),
+    P("Before the first change the plugin saves SimHub's effect settings. <b>STOP</b>, closing the game, changing car or an error in "
+      "SimHub's Motion API ends the tune and puts every effect back as it was (isolation off, strengths restored). If SimHub is closed "
+      "during a tune, the plugin restores the saved settings at the next start."),
+    table([["Property", "Meaning"],
+           ["Tune.Active", "A tune is running."],
+           ["Tune.Effect", "The effect being measured."],
+           ["Tune.Progress", "Effect n/6, phase and sample count."],
+           ["Tune.CarTuned", "The loaded car has a stored tune."]],
+          [0.3, 0.7], mono_cols=(0,)),
+]
+
+# 13 troubleshooting
+body += [PageBreak(), H1("13  Troubleshooting"),
     table([["Symptom", "Cause / fix"],
            ["Plugin not in the left menu", "Re-run install.ps1 with SimHub closed, then accept 'enable plugin' at start-up."],
            ["Step 1 not green", "Wrong COM port (try the other one), or another program has the port open."],
@@ -347,7 +386,7 @@ body += [PageBreak(), H1("12  Troubleshooting"),
            ["SENSORLOST", "USB cable or hub: use a direct port and a shielded cable away from motor wiring."],
            ["Update: administrator permission refused", "Accept the Windows prompt, or run install.ps1."]],
           [0.33, 0.67]),
-    H1("13  Safety"),
+    H1("14  Safety"),
     callout("warn", "This is not a safety system", [
         "In closed loop the plugin only ever <b>attenuates</b>: gains stay between the minimum gain and 1.0, and it never moves an actuator "
         "further from neutral than SimHub's own packet did.",
@@ -358,6 +397,6 @@ body += [PageBreak(), H1("12  Troubleshooting"),
 ]
 
 doc = ManualDoc(OUT, "Adaptive Motion IMU\nSimHub Plugin", "Setup, verification, closed loop, nullCAT",
-                "Plugin manual v2.0 · plugin 1.3.21 · firmware 1.3.1 · November 2026", "Sim racing motion · closed loop")
+                "Plugin manual v2.1 · plugin 1.4.0 · firmware 1.3.1 · November 2026", "Sim racing motion · closed loop")
 doc.build(story + start(body))
 print("wrote", OUT)

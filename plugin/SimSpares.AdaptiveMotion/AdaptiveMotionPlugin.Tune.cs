@@ -1,0 +1,267 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using SimHub.Plugins;
+using SimSpares.AdaptiveMotion.Core;
+using SimSpares.AdaptiveMotion.IO;
+
+namespace SimSpares.AdaptiveMotion
+{
+    /// <summary>
+    /// Motion auto-tune: drives SimHub's Motion API (isolate one effect, measure the seat, set the strength) while the
+    /// car laps in AI mode, and applies each car's tuned strengths when that car is loaded.
+    /// All Motion API calls run on one worker thread, never on SimHub's data thread.
+    /// </summary>
+    public partial class AdaptiveMotionPlugin
+    {
+        internal readonly SimHubMotionApi MotionApi = new SimHubMotionApi();
+        private readonly BlockingCollection<Action> _tuneWork = new BlockingCollection<Action>();
+        private Thread _tuneThread;
+        private volatile TuneSession _tune;
+        private string _appliedCar;
+        private double _oriPitch = double.NaN, _oriRoll = double.NaN, _yawRate = double.NaN;
+        private int _laps;
+
+        public TuneSession Tune => _tune;
+        public bool Tuning { get { var t = _tune; return t != null && (t.Phase == TunePhase.Measuring || t.Phase == TunePhase.Confirming || t.Phase == TunePhase.Checking); } }
+        public bool CarTuned => !string.IsNullOrEmpty(_carName) && Settings.Tune.Cars.ContainsKey(_carName);
+        /// <summary>A proposal after a tune: scale all cars by this factor (below 1 = the rig ran out of room).</summary>
+        public double TuneScaleProposal { get; private set; } = 1;
+
+        private void TuneInit()
+        {
+            _tuneThread = new Thread(() => { foreach (var a in _tuneWork.GetConsumingEnumerable()) { try { a(); } catch (Exception e) { Note("Motion tune: " + e.Message); } } })
+            { IsBackground = true, Name = "AdaptiveMotion tune" };
+            _tuneThread.Start();
+            if (Settings.TuneInProgress && Settings.TuneBackup != null) _tuneWork.Add(RecoverFromInterruptedTune);
+        }
+
+        /// <summary>SimHub was closed during a tune: put the effects back as they were (retry 2 minutes while SimHub's API starts).</summary>
+        private void RecoverFromInterruptedTune()
+        {
+            for (int i = 0; i < 13; i++)
+            {
+                try
+                {
+                    TuneRecovery.Restore(MotionApi, Settings.TuneBackup);
+                    Settings.TuneInProgress = false; Settings.TuneBackup = null; SaveSettings();
+                    Note("Motion tune: the last tune was interrupted; SimHub's motion effects are restored to how they were before it");
+                    return;
+                }
+                catch { Thread.Sleep(10000); }
+            }
+            Note("Motion tune: could not restore the effects after an interrupted tune (SimHub Motion API not answering); it is retried at the next start");
+        }
+
+        private void TuneEnd()
+        {
+            if (Tuning) StopTune("SimHub is closing");
+            _tuneWork.CompleteAdding();
+            _tuneThread?.Join(5000);
+        }
+
+        /// <summary>Why a tune cannot start now (empty = ready). Does not call SimHub's API.</summary>
+        public List<string> TuneBlockers()
+        {
+            var b = new List<string>();
+            if (!_gameRunning) b.Add("start the game and put the car on track in AI mode");
+            else if (string.IsNullOrEmpty(_carName)) b.Add("the car is not known yet: wait until the car is on track");
+            if (!Settings.LevelCaptured || !VerificationValid) b.Add("run the verification first (Verify tab): the tune measures through the IMU");
+            if (!SensorFresh) b.Add("the IMU box is not sending data");
+            var nc = Nullcat.Status;
+            if (Settings.NullcatApiEnabled && nc.Reachable)
+            {
+                string nb = nc.Blocker();
+                if (nb != null) b.Add(nb);
+                else if (nc.Parked) b.Add("nullCAT is parked: unpark it first");
+            }
+            if (Verifying || CentreRunning) b.Add("a test or centre capture is running");
+            if (Tuning) b.Add("a tune is already running");
+            else if (_tune != null && _tune.Phase == TunePhase.Idle) b.Add("a tune is starting");   // second click before the worker started it
+            return b;
+        }
+
+        public bool StartTune(out string why)
+        {
+            var b = TuneBlockers();
+            if (b.Count > 0) { why = string.Join("; ", b); return false; }
+            if (!MotionApi.Reachable()) { why = "SimHub's Motion API does not answer (http://127.0.0.1:8888)"; return false; }
+            double lag = PitchTracking.Valid ? PitchTracking.DelayMs / 1000.0 : 0.1;
+            var ts = new TuneSession(MotionApi, Settings.Tune.Targets, _carName, lag);
+            _tune = ts;
+            TuneScaleProposal = 1;
+            _tuneWork.Add(() =>
+            {
+                ts.Start();
+                if (ts.Phase == TunePhase.Aborted) { Note("Motion tune did not start: " + ts.AbortReason); return; }
+                Settings.TuneInProgress = true; Settings.TuneBackup = ts.Backup;
+                if (Settings.Tune.BaseIntensities.Count == 0 && Settings.Tune.Cars.Count == 0)
+                    Settings.Tune.BaseIntensities = CarSetupStore.FromSnapshot(ts.Backup);
+                SaveSettings();
+                LogEvent("TUNE START " + _carName);
+                Note("Motion tune started for " + _carName + ": keep the car lapping in AI mode, nobody needs to sit in the rig");
+            });
+            why = null;
+            return true;
+        }
+
+        public void StopTune(string reason)
+        {
+            var ts = _tune;
+            if (ts == null) return;
+            _tuneWork.Add(() => { ts.Stop(reason); AfterTune(ts); });
+        }
+
+        /// <summary>SimHub data thread: one sample per update while tuning, and per-car strengths on a car change.</summary>
+        private void TuneTick(double now)
+        {
+            var ts = _tune;
+            if (ts != null && Tuning)
+            {
+                if (!_gameRunning) { StopTune("the game stopped"); return; }
+                var st = State;
+                var s = new TuneSample { T = now, Laps = _laps, Car = _carName };
+                if (ts.Phase == TunePhase.Checking)
+                {
+                    double lp = Settings.Rig.MaxPitchDeg > 0 ? Math.Abs(st.PitchDeg) / Settings.Rig.MaxPitchDeg : 0;
+                    double lr = Settings.Rig.MaxRollDeg > 0 ? Math.Abs(st.RollDeg) / Settings.Rig.MaxRollDeg : 0;
+                    s.SeatY = Math.Max(lp, lr); s.SeatLimit = 1; s.InputX = 0;
+                }
+                else
+                {
+                    var e = ts.Current;
+                    s.InputX = TuneInput(e);
+                    s.SeatY = TuneEffects.IsHeave(e) ? st.CueHeaveG : TuneEffects.IsRoll(e) ? st.RollDeg : st.PitchDeg;
+                    s.SeatLimit = TuneEffects.IsHeave(e) ? Settings.Controller.HeaveLimitG : TuneEffects.IsRoll(e) ? Settings.Rig.MaxRollDeg : Settings.Rig.MaxPitchDeg;
+                }
+                _tuneWork.Add(() =>
+                {
+                    var before = ts.Phase;
+                    ts.Add(s);
+                    if (ts.Phase == TunePhase.Done || ts.Phase == TunePhase.Aborted) { if (before != ts.Phase) AfterTune(ts); }
+                });
+                return;
+            }
+            if (_gameRunning && !string.IsNullOrEmpty(_carName) && _carName != _appliedCar && !Tuning)
+            {
+                _appliedCar = _carName;
+                if (Settings.Tune.Cars.Count > 0 && Settings.Tune.BaseIntensities.Count > 0)
+                {
+                    string car = _carName;
+                    _tuneWork.Add(() => ApplyCar(car));
+                }
+            }
+        }
+
+        /// <summary>The game signal each effect responds to, in the unit of its target (°, g, °/s).</summary>
+        private double TuneInput(TuneEffect e)
+        {
+            const double G = 9.81;
+            switch (e)
+            {
+                case TuneEffect.Pitch: return _oriPitch;
+                case TuneEffect.Roll: return _oriRoll;
+                case TuneEffect.SurgeToPitch: return _gSurge / G;
+                case TuneEffect.SwayToRoll: return _gSway / G;
+                case TuneEffect.Heave: return _gHeave / G;
+                case TuneEffect.TractionLossToRoll:
+                    // yaw rate the car has minus the yaw rate its lateral acceleration explains (signed slide, °/s)
+                    if (!(_speedKmh > 30) || double.IsNaN(_yawRate) || double.IsNaN(_gSway)) return double.NaN;
+                    return _yawRate - _gSway / (_speedKmh / 3.6) * 180 / Math.PI;
+            }
+            return double.NaN;
+        }
+
+        private void AfterTune(TuneSession ts)
+        {
+            if (ts.Phase == TunePhase.Aborted)
+            {
+                if (ts.RestoreFailed) { Note("Motion tune stopped (" + ts.AbortReason + ") and the effects could not be restored: they are restored at the next SimHub start"); return; }
+                Settings.TuneInProgress = false; Settings.TuneBackup = null; SaveSettings();
+                Note("Motion tune stopped: " + ts.AbortReason + ". SimHub's effects are back as they were.");
+                LogEvent("TUNE ABORT " + ts.AbortReason);
+                return;
+            }
+            if (ts.Phase != TunePhase.Done) return;
+            var now = MotionApi.Read();
+            string car = _carName;
+            Settings.Tune.Cars[car] = new CarSetup { Car = car, Track = _trackName, When = DateTime.Now, IntensityByEffectName = CarSetupStore.FromSnapshot(now), PeakDemand = ts.PeakDemand };
+            Settings.TuneInProgress = false; Settings.TuneBackup = null;
+            _appliedCar = car;
+            SaveSettings();
+            LogEvent("TUNE DONE " + car);
+            Note("Motion tune done for " + car + ": " + string.Join(", ", ts.Results.Select(r => TuneEffects.SimHubName(r.Effect) + " " +
+                (r.IntensityAfter.HasValue ? r.IntensityBefore.GetValueOrDefault().ToString("F0") + "→" + r.IntensityAfter.Value.ToString("F0") + " %" : (r.Note ?? "kept")))));
+            double f = TuneMath.ScaleFactorFor(ts.PeakDemand);
+            if (f < 1)
+            {
+                TuneScaleProposal = f;
+                Note(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "This car used {0:F0} % of the rig's travel: scaling all cars to {1:F0} % keeps every car inside the limits (Tune tab)", ts.PeakDemand * 100, f * 100));
+            }
+        }
+
+        /// <summary>Worker thread: set SimHub's strengths for this car (tuned values, or the profile's own for an untuned car).</summary>
+        private void ApplyCar(string car)
+        {
+            var snap = MotionApi.Read();
+            var want = Settings.Tune.IntensitiesFor(car);
+            int n = 0;
+            foreach (var e in snap.Effects)
+                foreach (var r in e.Ranges)
+                    if (want.TryGetValue(CarSetupStore.Key(e.Name, r.Id), out double pct) && Math.Abs(pct - r.Pct) > 0.05)
+                    { MotionApi.SetIntensity(e.EffectId, r.Id, pct); n++; }
+            if (n > 0) Note((Settings.Tune.Cars.ContainsKey(car) ? "Tuned motion strengths applied for " : "Profile motion strengths restored for untuned car ") + car);
+        }
+
+        public string CarName => _carName ?? "";
+        public string TrackName => _trackName ?? "";
+        public bool GameRunning => _gameRunning;
+
+        /// <summary>UI: forget a car's tune (it gets the profile's own strengths next time it is loaded).</summary>
+        public void DeleteCar(string car)
+        {
+            if (!Settings.Tune.Cars.Remove(car)) return;
+            SaveSettings();
+            if (car == _carName) { _appliedCar = null; if (Settings.Tune.BaseIntensities.Count > 0) _tuneWork.Add(() => ApplyCar(car)); }
+        }
+
+        /// <summary>UI: a target changed; tuned cars follow it, the loaded car right away.</summary>
+        public void SetTuneTarget(TuneEffect e, double value)
+        {
+            Settings.Tune.SetTarget(e, value);
+            SaveSettings();
+            string car = _carName;
+            if (!string.IsNullOrEmpty(car) && Settings.Tune.Cars.ContainsKey(car) && !Tuning) _tuneWork.Add(() => ApplyCar(car));
+        }
+
+        /// <summary>UI: accept the scale proposal (or any factor) for every car and the targets.</summary>
+        public void ScaleAllCars(double f)
+        {
+            Settings.Tune.ScaleAll(f);
+            TuneScaleProposal = 1;
+            SaveSettings();
+            string car = _carName;
+            if (!string.IsNullOrEmpty(car) && Settings.Tune.Cars.ContainsKey(car)) _tuneWork.Add(() => ApplyCar(car));
+        }
+
+        private void ReadTuneGameData(object nd)
+        {
+            _oriPitch = Num(Prop(nd, "OrientationPitch"));
+            _oriRoll = Num(Prop(nd, "OrientationRoll"));
+            _yawRate = Num(Prop(nd, "OrientationYawVelocity"));
+            double l = Num(Prop(nd, "CompletedLaps"));
+            _laps = double.IsNaN(l) ? 0 : (int)l;
+        }
+
+        private void AttachTuneProperties()
+        {
+            this.AttachDelegate("Tune.Active", () => Tuning);
+            this.AttachDelegate("Tune.Effect", () => Tuning ? TuneEffects.SimHubName(_tune.Current) : "");
+            this.AttachDelegate("Tune.Progress", () => _tune?.Progress ?? "");
+            this.AttachDelegate("Tune.CarTuned", () => CarTuned);
+        }
+    }
+}

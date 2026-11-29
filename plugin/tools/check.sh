@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../SimSpares.AdaptiveMotion"
 T=$(mktemp -d)
-mcs -langversion:latest -out:$T/tests.exe Tests/CoreTests.cs Core/*.cs && mono $T/tests.exe ../../firmware/host_test/frames.bin
+mcs -langversion:latest -out:$T/tests.exe Tests/*.cs Core/*.cs && mono $T/tests.exe ../../firmware/host_test/frames.bin
 SRC=$(ls *.cs | grep -v "^SettingsControl"); MONO_WEB=../tools/WebStubs.cs
 if [ -n "${NET48:-}" ] && [ -n "${SIMHUB:-}" ]; then
   ../tools/build_release.sh 0.0.0 $T/real >/dev/null && echo "plugin compiles against the REAL SimHub + .NET 4.8 references"

@@ -6,7 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using SimSpares.AdaptiveMotion.Core;
 
-static class CoreTests
+static partial class CoreTests
 {
     static int fails = 0, passes = 0;
     static void Check(bool ok, string what)
@@ -30,6 +30,7 @@ static class CoreTests
         VerifyTests();
         ImportTests();
         TextPacketTests();
+        TuneTests();
         Console.WriteLine($"{passes} passed, {fails} failed");
         return fails == 0 ? 0 : 1;
     }
