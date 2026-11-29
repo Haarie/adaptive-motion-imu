@@ -150,22 +150,25 @@ namespace SimSpares.AdaptiveMotion.Core
                 if (Phase == TunePhase.Checking) { Phase = TunePhase.Done; return; }
                 double target = Targets.PerUnit[Current];
                 var fit = EffectFit.Fit(_x.ToArray(), _y.ToArray(), _t.ToArray(), _lag, 0.25 * _limit, 0.80 * _limit);
+                // Game and IMU sign conventions differ per effect (and SimHub may be set to invert one on purpose):
+                // the tune sets the size of the response and leaves its direction to SimHub.
+                double slope = fit == null ? double.NaN : Math.Abs(fit.Slope);
                 if (Phase == TunePhase.Measuring)
                 {
                     if (fit == null) { _cur.Note = "no input (too little signal to measure): kept"; NextEffect(); return; }
-                    _cur.SlopeBefore = fit.Slope;
-                    var f0 = Factor(fit.Slope, target, out bool clamped);
-                    if (f0 == null) { _cur.Note = "inverted or no response: kept"; NextEffect(); return; }
+                    _cur.SlopeBefore = slope;
+                    var f0 = Factor(slope, target, out bool clamped);
+                    if (f0 == null) { _cur.Note = "no response: kept"; NextEffect(); return; }
                     ScaleRanges(f0.Value, clamped);
                     Begin(TunePhase.Confirming);
                     return;
                 }
                 // Confirming
                 if (fit == null) { _cur.Note = Join(_cur.Note, "confirmation inconclusive"); NextEffect(); return; }
-                double ratio = fit.Slope / target;
+                double ratio = slope / target;
                 if (Math.Abs(ratio - 1) > ConfirmTolerance && !_corrected)
                 {
-                    var f1 = Factor(fit.Slope, target, out bool clamped);
+                    var f1 = Factor(slope, target, out bool clamped);
                     if (f1 != null)
                     {
                         _corrected = true; _cur.Note = Join(_cur.Note, "corrected once");
@@ -174,7 +177,7 @@ namespace SimSpares.AdaptiveMotion.Core
                         return;
                     }
                 }
-                _cur.SlopeAfter = fit.Slope;
+                _cur.SlopeAfter = slope;
                 NextEffect();
             }
             catch (Exception e) { Abort("SimHub Motion API: " + e.Message, restore: true); }

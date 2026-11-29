@@ -132,6 +132,14 @@ static partial class CoreTests
         Check(api.Profile.Effects.All(f => !f.Isolated) && Near(api.Intensity(TuneEffect.Pitch), 100, 1e-9) && Near(api.Range(TuneEffect.SurgeToPitch, "Pos"), 80, 1e-9),
               "Recovery_DisablesIsolationAndRestoresIntensities (all ranges)");
 
+        // game and IMU sign conventions differ per effect: the tune works on the size of the response, not its sign
+        {
+            var neg = new Dictionary<TuneEffect, double>(); foreach (var e in TuneEffects.Order) neg[e] = -resp[e];
+            api = new FakeApi(); ts = new TuneSession(api, targets, "lotus", 0.07); ts.Start();
+            DriveUntilDone(ts, api, neg);
+            Check(ts.Phase == TunePhase.Done && Near(api.Intensity(TuneEffect.Pitch), 50, 2.5), "Tune_OppositeSignConvention_TunesMagnitude");
+        }
+
         // effect with two ranges (Surge to pitch: acceleration / deceleration): both scaled by the same factor
         api = new FakeApi(); ts = new TuneSession(api, targets, "lotus", 0.07); ts.Start();
         DriveUntilDone(ts, api, resp);
