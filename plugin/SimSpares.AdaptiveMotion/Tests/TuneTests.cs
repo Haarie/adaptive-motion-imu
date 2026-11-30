@@ -11,6 +11,7 @@ static partial class CoreTests
         TargetTests();
         SessionTests();
         StoreTests();
+        Tune141Tests();
     }
 
     // Fake SimHub Motion API: holds the six effects; each effect's seat response = base[e] * intensity/100 per unit input.
@@ -44,7 +45,7 @@ static partial class CoreTests
 
     // Drive the AI: 100 Hz samples, one lap every 60 s. respPerUnit[e] at 100 % intensity; inputs reach seat ~5° at target.
     static double DriveUntilDone(TuneSession ts, FakeApi api, Dictionary<TuneEffect, double> respPerUnit, double maxSec = 4000, string car = "lotus",
-                                 Func<TuneEffect, bool> noInput = null, Func<double, string> carAt = null, double ampScale = 1)
+                                 Func<TuneEffect, bool> noInput = null, Func<double, string> carAt = null, double ampScale = 1, double sat = double.PositiveInfinity, int delaySamples = 7)
     {
         double t = 0; var X = new Func<double, double>(s => Math.Sin(2 * Math.PI * 0.11 * s) + 0.4 * Math.Sin(2 * Math.PI * 0.37 * s + 1));
         var hist = new Queue<double>();
@@ -53,8 +54,10 @@ static partial class CoreTests
             var e = ts.Current;
             double amp = ampScale * (TuneEffects.IsHeave(e) ? 1.6 : 5.0 / ts.Targets.PerUnit[e]);   // input that gives ~5° (heave 0.4 g) at the target
             double x = (noInput != null && noInput(e) && ts.Phase != TunePhase.Checking) ? 0.05 * X(t) : amp * X(t);
-            hist.Enqueue(x); double xd = hist.Count > 7 ? hist.Dequeue() : 0;   // 70 ms rig delay
+            hist.Enqueue(x); double xd = hist.Count > delaySamples ? hist.Dequeue() : 0;   // rig (+ smoothing) delay
             double y = ts.Phase == TunePhase.Checking ? 4.0 * X(t) : respPerUnit[e] * api.Intensity(e) / 100.0 * xd;
+            y = Math.Max(-sat, Math.Min(sat, y));
+            if (noInput != null && noInput(e) && ts.Phase != TunePhase.Checking) y = 0;   // no input: the seat does not move   // effect ceiling (travel limit / soft limiter)
             ts.Add(new TuneSample { T = t, InputX = x, SeatY = y, SeatLimit = TuneEffects.IsHeave(e) && ts.Phase != TunePhase.Checking ? 0.6 : 7, Laps = (int)(t / 60), Car = carAt != null ? carAt(t) : car });
             t += 0.01;
         }
@@ -92,7 +95,7 @@ static partial class CoreTests
         var resp = new Dictionary<TuneEffect, double>();
         foreach (var e in TuneEffects.Order) resp[e] = 2 * targets.PerUnit[e];     // every effect twice too strong at 100 %
 
-        var api = new FakeApi(); var ts = new TuneSession(api, targets, "lotus", 0.07);
+        var api = new FakeApi(); var ts = new TuneSession(api, targets, "lotus", 0.07) { IncludeTractionLoss = true };   // own laps: all six
         ts.Start();
         DriveUntilDone(ts, api, resp);
         Check(ts.Phase == TunePhase.Done && TuneEffects.Order.All(e => Near(api.Intensity(e), 50, 2.5)) && api.Profile.Effects.All(f => !f.Isolated),
@@ -214,5 +217,103 @@ static partial class CoreTests
 
         Synth(4.0, 0.07, 0.05, 1, out x, out y, out t);
         Check(EffectFit.Fit(x, y, t, 0.07, 0.25 * 7, 0.80 * 7) == null, "Fit_TooFewSamples_ReturnsNull");
+    }
+
+    // ---- 1.4.1: ceiling, step limit, linearity, lag search, profile binding --------------------------------
+    static void Tune141Tests()
+    {
+        var targets = TargetTable.Defaults();
+        var resp = new Dictionary<TuneEffect, double>();
+        foreach (var e in TuneEffects.Order) resp[e] = 2 * targets.PerUnit[e];   // twice the target at 100 %
+
+        // lag search: 0.3 s delay (smoothing) is found, the slope is not underestimated
+        {
+            int n = 6000; var x = new double[n]; var y = new double[n]; var t = new double[n];
+            for (int i = 0; i < n; i++) { t[i] = i * 0.01; x[i] = Math.Sin(2 * Math.PI * 0.4 * t[i]) + 0.5 * Math.Sin(2 * Math.PI * 1.3 * t[i]); }
+            for (int i = 30; i < n; i++) y[i] = 2 * x[i - 30];
+            var f = EffectFit.FitBestLag(x, y, t, 0, 0.6, 0.1, 5);
+            Check(f != null && Near(f.Slope, 2, 0.05) && Near(f.LagSec, 0.3, 0.021), "FitBestLag_FindsSmoothingDelay");
+        }
+
+        // traction loss is not tuned in AI laps unless asked
+        {
+            var api = new FakeApi(); var ts = new TuneSession(api, targets, "lotus", 0.07); ts.Start();
+            DriveUntilDone(ts, api, resp);
+            var tl = ts.Results.First(r => r.Effect == TuneEffect.TractionLossToRoll);
+            Check(ts.Phase == TunePhase.Done && Near(api.Intensity(TuneEffect.TractionLossToRoll), 100, 1e-9) && tl.Note != null && tl.Note.Contains("AI"),
+                  "Tune_SkipsTractionLossInAiLaps");
+        }
+
+        // step limit: an effect 4x too weak moves at most x2 per step
+        {
+            var weak = new Dictionary<TuneEffect, double>(resp); weak[TuneEffect.Pitch] = targets.PerUnit[TuneEffect.Pitch] / 4;
+            var api = new FakeApi(); var ts = new TuneSession(api, targets, "lotus", 0.07); ts.Start();
+            DriveUntilDone(ts, api, weak);
+            var sets = api.Calls.Where(c => c.StartsWith("Set id-Pitch ")).Select(c => double.Parse(c.Split(' ').Last(), System.Globalization.CultureInfo.InvariantCulture)).ToList();
+            double prev = 100; bool ok = sets.Count > 0;
+            foreach (var v in sets) { if (v > prev * 2.0001) ok = false; prev = v; }
+            Check(ok, "Tune_StepAtMostDouble");
+        }
+
+        // ceiling: the effect's limit input may not drop below the inputs the car really uses
+        {
+            var weak = new Dictionary<TuneEffect, double>(resp); weak[TuneEffect.SwayToRoll] = targets.PerUnit[TuneEffect.SwayToRoll] / 3;
+            var api = new FakeApi();
+            api.Profile.Find("Sway to roll").Ranges[0].InputLimit = 2.5;   // limit reached at 2.5 g at 100 %
+            var ts = new TuneSession(api, targets, "lotus", 0.07); ts.Start();
+            DriveUntilDone(ts, api, weak);
+            // inputs peak ~1.4 * amp; amp = 5/3.6 g -> p98 about 1.9 g; limit input must stay >= p98/0.85 -> intensity <= 100*2.5*0.85/1.9 ~ 112
+            var sr = ts.Results.First(r => r.Effect == TuneEffect.SwayToRoll);
+            Check(api.Intensity(TuneEffect.SwayToRoll) < 125 && sr.Note != null && sr.Note.Contains("travel limit"), $"Tune_CeilingCapsIntensity ({api.Intensity(TuneEffect.SwayToRoll):F0} %, {sr.Note})");
+        }
+
+        // linearity: a response that flattens (ceiling) after the change is put back, not kept
+        {
+            var weak = new Dictionary<TuneEffect, double>(resp); weak[TuneEffect.Pitch] = targets.PerUnit[TuneEffect.Pitch] / 2;
+            var api = new FakeApi(); var ts = new TuneSession(api, targets, "lotus", 0.07); ts.Start();
+            DriveUntilDone(ts, api, weak, sat: 2.0);
+            var pr = ts.Results.First(r => r.Effect == TuneEffect.Pitch);
+            Check(Near(api.Intensity(TuneEffect.Pitch), 100, 1e-6) && pr.Note != null && pr.Note.Contains("flattens"), "Tune_NonlinearResponse_PutsBack");
+        }
+
+        // tiny heave (0.03 g at the seat) is still measured
+        {
+            var api = new FakeApi(); var ts = new TuneSession(api, targets, "lotus", 0.07); ts.Start();
+            DriveUntilDone(ts, api, resp, ampScale: 0.05);
+            var hv = ts.Results.First(r => r.Effect == TuneEffect.Heave);
+            Check(hv.SlopeBefore.HasValue, "Tune_TinyHeave_Measured");
+        }
+
+        // parser: limits, units and the profile name
+        {
+            var snap = ProfileDetailsParser.Parse(System.IO.File.ReadAllText("Tests/profile_details.json"));
+            var sw = snap.Find("Sway to roll").Ranges[0]; var pi = snap.Find("Pitch").Ranges[0];
+            Check(snap.Name == "SimHub defaults, adjusted to the platform (200 mm)" && Near(sw.InputLimit, 24.207458 / 9.81, 1e-3) && Near(pi.InputLimit, 7.0212, 1e-3),
+                  "Parse_ReadsLimitsInTuneUnits");
+        }
+
+        // reference car: measure only, nothing changes, the measured slopes become the targets
+        {
+            var api = new FakeApi(); var ts = new TuneSession(api, targets, "e30", 0.07) { MeasureOnly = true }; ts.Start();
+            DriveUntilDone(ts, api, resp, car: "e30");
+            bool untouched = !api.Calls.Any(c => c.StartsWith("Set "));
+            var sw = ts.Results.First(r => r.Effect == TuneEffect.SwayToRoll);
+            Check(ts.Phase == TunePhase.Done && untouched && sw.SlopeBefore.HasValue && Near(sw.SlopeBefore.Value, resp[TuneEffect.SwayToRoll], 0.05 * resp[TuneEffect.SwayToRoll]),
+                  "Tune_MeasureOnly_ChangesNothing_ReportsSlopes");
+            var tt = TargetTable.Defaults(); int n = tt.TakeFrom(ts.Results);
+            Check(n == 5 && Near(tt.PerUnit[TuneEffect.SwayToRoll], sw.SlopeBefore.Value, 1e-9) && Near(tt.PerUnit[TuneEffect.TractionLossToRoll], TargetTable.Defaults().PerUnit[TuneEffect.TractionLossToRoll], 1e-9),
+                  "TargetTable.TakeFrom_UsesMeasuredSlopes_KeepsUnmeasured");
+        }
+
+        // profile binding: a new profile starts clean
+        {
+            var st = new CarSetupStore();
+            st.Cars["lotus"] = new CarSetup { Car = "lotus", IntensityByEffectName = new Dictionary<string, double> { { "Pitch|ScalingRange", 275 } } };
+            st.BaseIntensities["Pitch|ScalingRange"] = 97;
+            bool changed = st.BindProfile("200 mm - autotune");
+            Check(changed && st.ProfileName == "200 mm - autotune" && st.Cars.Count == 0 && st.BaseIntensities.Count == 0, "BindProfile_NewProfile_StartsClean");
+            st.Cars["e30"] = new CarSetup { Car = "e30" };
+            Check(!st.BindProfile("200 mm - autotune") && st.Cars.Count == 1, "BindProfile_SameProfile_KeepsCars");
+        }
     }
 }

@@ -62,6 +62,7 @@ namespace SimSpares.AdaptiveMotion
         public int NullcatPort = 8080;
         // --- motion auto-tune ----------------------------------------------------------------
         public CarSetupStore Tune = new CarSetupStore();
+        public bool TuneIncludeTractionLoss;          // traction loss needs slides: only when you drive the laps yourself
         public bool TuneInProgress;                  // set while a tune runs; on start-up a true value means: restore TuneBackup
         public ProfileSnapshot TuneBackup;           // the SimHub effects as they were before the tune
         public bool NullcatAutoUnpark = false;   // send /api/unpark when a test or centre capture starts (after the safety dialog)

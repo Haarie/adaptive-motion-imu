@@ -59,6 +59,15 @@ namespace SimSpares.AdaptiveMotion.Core
         };
 
         public void Scale(double f) { foreach (var k in PerUnit.Keys.ToList()) PerUnit[k] *= f; }
+
+        /// <summary>Reference car: its measured response per effect becomes the target; effects not measured keep theirs. Returns how many were taken.</summary>
+        public int TakeFrom(IEnumerable<EffectResult> results)
+        {
+            int n = 0;
+            foreach (var r in results)
+                if (r.SlopeBefore.HasValue && r.SlopeBefore.Value > 0) { PerUnit[r.Effect] = r.SlopeBefore.Value; n++; }
+            return n;
+        }
     }
 
     public static class TuneMath

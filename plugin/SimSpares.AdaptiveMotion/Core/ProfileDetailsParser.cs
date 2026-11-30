@@ -10,6 +10,7 @@ namespace SimSpares.AdaptiveMotion.Core
         {
             var snap = new ProfileSnapshot();
             var root = MiniJson.Parse(json);
+            snap.Name = MiniJson.Str(root, "Name");
             var cols = MiniJson.Get(root, "EffectsCollections") as List<object>;
             if (cols == null) return snap;
             foreach (var c in cols)
@@ -35,12 +36,21 @@ namespace SimSpares.AdaptiveMotion.Core
                             {
                                 Id = MiniJson.Str(r, "Id"), Pct = pct,
                                 MinPct = MiniJson.Num(r, "MotionStrengthMinimum", 1), MaxPct = MiniJson.Num(r, "MotionStrengthMaximum", 400),
+                                InputLimit = InTuneUnits(MiniJson.Num(r, "Input", 0), MiniJson.Str(r, "InputUnit")),
+                                OutputLimit = MiniJson.Num(r, "Output", 0),
                             });
                         }
                     if (!string.IsNullOrEmpty(st.Name)) snap.Effects.Add(st);
                 }
             }
             return snap;
+        }
+
+        /// <summary>SimHub gives accelerations in m/s²; the tune works in g.</summary>
+        static double InTuneUnits(double v, string unit)
+        {
+            if (double.IsNaN(v) || v <= 0) return 0;
+            return unit != null && unit.Contains("m/s") ? v / 9.81 : v;
         }
     }
 }
