@@ -33,7 +33,7 @@ body = [H1("Contents"), toc_block([
     ("Data logging", "session CSV files and the level history"),
     ("Updates", "plugin and firmware from the Update tab"),
     ("Dashboards and controls", "properties, actions, events"),
-    ("Motion auto-tune", "SimHub's effect strengths per car, measured in AI laps"),
+    ("Motion auto-tune", "same cue per g for every car, from a reference car"),
     ("Troubleshooting", "common problems"),
     ("Safety", "what the plugin is and is not"),
 ])]
@@ -332,34 +332,31 @@ body += [PageBreak(), H1("11  Dashboards and controls"),
 
 # 12 tune
 body += [PageBreak(), H1("12  Motion auto-tune"),
-    P("The Tune tab sets the strength of SimHub's six platform effects (Surge to pitch, Sway to roll, Pitch, Roll, Heave, Rear traction "
-      "loss to roll) for the car you have loaded, so that every car gives the same cue per g: a hard stop feels as strong in a GT car "
-      "as in a touring car. It measures through the IMU box, so the verification must have passed first."),
-    steps(["Start Assetto Corsa (or another game) with the car on track in <b>AI mode</b>. You may sit in the rig as when driving.",
-           "On the <b>Tune</b> tab press <b>START TUNE</b>. If something is missing (game, car, verification, IMU, nullCAT parked) a window lists it.",
-           "The plugin switches one effect to <i>isolation</i> in SimHub (the other effects off), measures the seat for two laps, sets the "
-           "strength, confirms it for one lap (one correction if it is more than 5 % off), then moves to the next effect.",
-           "After the six effects one check lap runs with everything on. It records how much of the rig's travel the car used.",
-           "The result is stored for this car. Next time you load the car, the plugin sets its strengths in SimHub by itself; an untuned car "
-           "gets SimHub's own profile values back."]),
-    P("A full tune takes about 30 minutes: each measurement ends after two laps or 3 minutes, each confirmation after one lap or 1.5 minutes."),
-    table([["Effect", "Game signal", "Seat measurement", "Target (default)"],
-           ["Surge to pitch", "longitudinal acceleration (g)", "seat pitch", "3.3 °/g"],
-           ["Sway to roll", "lateral acceleration (g)", "seat roll", "3.6 °/g"],
-           ["Pitch / Roll", "car body pitch / roll (°)", "seat pitch / roll", "1.0 °/°"],
-           ["Heave", "vertical acceleration (g)", "seat heave cue", "0.25 g/g"],
-           ["Rear traction loss to roll", "yaw rate not explained by lateral acceleration (°/s)", "seat roll", "0.10 °/(°/s)"]],
-          [0.22, 0.36, 0.2, 0.22], mono_cols=(3,)),
-    P("The surge and sway targets come from logged laps (E30 and Lotus Evora at Zolder and Spa): the hardest 1 % of braking and cornering "
-      "uses 85 % of a 7° limit. The targets are the same for every car and can be edited on the tab; a change is applied to every tuned "
-      "car right away. The tune sets how strong an effect is, never its direction: inverting an effect stays a SimHub setting."),
-    H2("When the rig runs out of room"),
-    P("If the check lap used more than 85 % of the travel, the tab proposes a scale (for example <i>scale all cars and targets to 90 %</i>). "
-      "<b>Apply scale to all cars</b> lowers every car and the targets by that factor, so all cars stay alike and inside the limits."),
+    P("The Tune tab makes every car give the same motion cue per g. You set up one car the way you like it in SimHub; the plugin "
+      "measures how the seat responds in that car and sets the strength of SimHub's platform effects (Surge to pitch, Sway to roll, "
+      "Pitch, Roll, Heave) for every other car to match. It measures through the IMU box, so the verification must have passed first."),
+    callout("warn", "Work in a clone of your profile", "In SimHub click Clone profile, select the clone, then press Use active SimHub "
+            "profile on the Tune tab. The plugin only tunes and applies values while that profile is active and never changes another profile."),
+    steps(["Set up your favourite car in the clone by hand: travel limits, response, smoothing (see the tuning log).",
+           "Start Assetto Corsa with that car on track in <b>AI mode</b> and press <b>MEASURE REFERENCE CAR</b>. It measures each effect "
+           "in isolation and changes nothing; the measured response becomes the target for all cars.",
+           "Load another car (AI mode) and press <b>START TUNE</b>. Per effect: isolate, measure two laps, set the strength, confirm one lap "
+           "(one correction if more than 5 % off). Then one check lap with all effects on.",
+           "The result is stored per car and applied when you load that car, as long as the auto-tune profile is active."]),
+    H2("Limits the tune keeps to"),
+    table([["Rule", "Why"],
+           ["Never past the effect's Travel limit: the input where the limit is reached stays above the car's normal inputs / 0.85", "Past it the motion is flat; every corner feels the same (1.4.0)"],
+           ["At most x2 more per step", "SimHub's strength is not linear near the limit"],
+           ["If a change gives less than 70 % of what it should, it is put back", "The effect is at its ceiling"],
+           ["Effect smoothing is left alone; its delay is measured (0 to 0.6 s)", "Smoothing is your taste, not the tune's"],
+           ["Rear traction loss only with Include traction loss ticked", "The AI hardly slides: drive those laps yourself"]],
+          [0.58, 0.42]),
+    P("If an effect is reported as <i>limited by its travel limit</i>, the target needs more motion than that effect may give: raise its "
+      "Travel limit in SimHub, or accept the lower cue. Targets can also be edited on the tab; a change applies to every tuned car."),
     H2("Stop, abort and recovery"),
-    P("Before the first change the plugin saves SimHub's effect settings. <b>STOP</b>, closing the game, changing car or an error in "
-      "SimHub's Motion API ends the tune and puts every effect back as it was (isolation off, strengths restored). If SimHub is closed "
-      "during a tune, the plugin restores the saved settings at the next start."),
+    P("Before the first change the plugin saves the effect settings. <b>STOP</b>, closing the game, changing car or an error in SimHub's "
+      "Motion API puts every effect back (isolation off, strengths restored). If SimHub is closed during a tune, the plugin restores the "
+      "saved settings at the next start. Tunes made with 1.4.0 are removed when 1.4.1 starts."),
     table([["Property", "Meaning"],
            ["Tune.Active", "A tune is running."],
            ["Tune.Effect", "The effect being measured."],
@@ -397,6 +394,6 @@ body += [PageBreak(), H1("13  Troubleshooting"),
 ]
 
 doc = ManualDoc(OUT, "Adaptive Motion IMU\nSimHub Plugin", "Setup, verification, closed loop, nullCAT",
-                "Plugin manual v2.1 · plugin 1.4.0 · firmware 1.3.1 · November 2026", "Sim racing motion · closed loop")
+                "Plugin manual v2.2 · plugin 1.4.1 · firmware 1.3.1 · November 2026", "Sim racing motion · closed loop")
 doc.build(story + start(body))
 print("wrote", OUT)

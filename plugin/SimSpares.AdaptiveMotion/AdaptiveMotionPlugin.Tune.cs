@@ -23,6 +23,13 @@ namespace SimSpares.AdaptiveMotion
         private string _appliedCar;
         private double _oriPitch = double.NaN, _oriRoll = double.NaN, _yawRate = double.NaN;
         private int _laps;
+        private volatile string _activeProfile;     // SimHub's active motion profile (read every 5 s on the worker)
+        private Timer _profileTimer;
+
+        /// <summary>SimHub's active motion profile, as last read (null = not read yet / API not answering).</summary>
+        public string ActiveProfile => _activeProfile;
+        public string TuneProfile => Settings.Tune.ProfileName;
+        public bool TuneProfileActive => !string.IsNullOrEmpty(Settings.Tune.ProfileName) && string.Equals(_activeProfile, Settings.Tune.ProfileName, StringComparison.Ordinal);
 
         public TuneSession Tune => _tune;
         public bool Tuning { get { var t = _tune; return t != null && (t.Phase == TunePhase.Measuring || t.Phase == TunePhase.Confirming || t.Phase == TunePhase.Checking); } }
@@ -36,6 +43,13 @@ namespace SimSpares.AdaptiveMotion
             { IsBackground = true, Name = "AdaptiveMotion tune" };
             _tuneThread.Start();
             if (Settings.TuneInProgress && Settings.TuneBackup != null) _tuneWork.Add(RecoverFromInterruptedTune);
+            if (string.IsNullOrEmpty(Settings.Tune.ProfileName) && (Settings.Tune.Cars.Count > 0 || Settings.Tune.BaseIntensities.Count > 0))
+            {
+                // 1.4.0 tuned into the main profile without a ceiling check: those results are not kept
+                Settings.Tune.Cars.Clear(); Settings.Tune.BaseIntensities.Clear(); SaveSettings();
+                Note("Motion tune: the tunes from 1.4.0 were removed (they could push effects into their ceiling). Choose your auto-tune profile on the Tune tab.");
+            }
+            _profileTimer = new Timer(_ => { if (!Tuning && !_tuneWork.IsAddingCompleted) try { _tuneWork.Add(ReadActiveProfile); } catch { } }, null, 2000, 5000);
         }
 
         /// <summary>SimHub was closed during a tune: put the effects back as they were (retry 2 minutes while SimHub's API starts).</summary>
@@ -55,8 +69,29 @@ namespace SimSpares.AdaptiveMotion
             Note("Motion tune: could not restore the effects after an interrupted tune (SimHub Motion API not answering); it is retried at the next start");
         }
 
+        private void ReadActiveProfile()
+        {
+            try { _activeProfile = MotionApi.Read().Name; } catch { _activeProfile = null; }
+        }
+
+        /// <summary>UI: tune and apply only in SimHub's currently active profile (a clone of your normal one).</summary>
+        public void BindTuneProfile()
+        {
+            _tuneWork.Add(() =>
+            {
+                var snap = MotionApi.Read();
+                _activeProfile = snap.Name;
+                bool changed = Settings.Tune.BindProfile(snap.Name);
+                Settings.Tune.BaseIntensities = CarSetupStore.FromSnapshot(snap);
+                _appliedCar = null;
+                SaveSettings();
+                Note("Motion tune works in SimHub profile \"" + snap.Name + "\"" + (changed ? " (tuned cars of the previous profile removed)" : ""));
+            });
+        }
+
         private void TuneEnd()
         {
+            _profileTimer?.Dispose();
             if (Tuning) StopTune("SimHub is closing");
             _tuneWork.CompleteAdding();
             _tuneThread?.Join(5000);
@@ -77,30 +112,37 @@ namespace SimSpares.AdaptiveMotion
                 if (nb != null) b.Add(nb);
                 else if (nc.Parked) b.Add("nullCAT is parked: unpark it first");
             }
+            if (string.IsNullOrEmpty(Settings.Tune.ProfileName)) b.Add("choose the auto-tune profile: select your clone in SimHub, then press Use active SimHub profile");
+            else if (_activeProfile == null) b.Add("SimHub's Motion API does not answer yet");
+            else if (!TuneProfileActive) b.Add("SimHub's active profile is \"" + _activeProfile + "\": select \"" + Settings.Tune.ProfileName + "\" in SimHub");
             if (Verifying || CentreRunning) b.Add("a test or centre capture is running");
             if (Tuning) b.Add("a tune is already running");
             else if (_tune != null && _tune.Phase == TunePhase.Idle) b.Add("a tune is starting");   // second click before the worker started it
             return b;
         }
 
-        public bool StartTune(out string why)
+        public bool StartTune(out string why) => StartTune(false, out why);
+
+        /// <summary>reference = measure this car as it is (nothing changes); its response becomes the target for all cars.</summary>
+        public bool StartTune(bool reference, out string why)
         {
             var b = TuneBlockers();
             if (b.Count > 0) { why = string.Join("; ", b); return false; }
             if (!MotionApi.Reachable()) { why = "SimHub's Motion API does not answer (http://127.0.0.1:8888)"; return false; }
             double lag = PitchTracking.Valid ? PitchTracking.DelayMs / 1000.0 : 0.1;
-            var ts = new TuneSession(MotionApi, Settings.Tune.Targets, _carName, lag);
+            var ts = new TuneSession(MotionApi, Settings.Tune.Targets, _carName, lag) { IncludeTractionLoss = Settings.TuneIncludeTractionLoss, MeasureOnly = reference };
             _tune = ts;
             TuneScaleProposal = 1;
             _tuneWork.Add(() =>
             {
                 ts.Start();
                 if (ts.Phase == TunePhase.Aborted) { Note("Motion tune did not start: " + ts.AbortReason); return; }
+                if (!string.Equals(ts.Backup.Name, Settings.Tune.ProfileName, StringComparison.Ordinal))
+                { ts.Stop("SimHub's active profile is not the auto-tune profile"); AfterTune(ts); return; }
                 Settings.TuneInProgress = true; Settings.TuneBackup = ts.Backup;
-                if (Settings.Tune.BaseIntensities.Count == 0 && Settings.Tune.Cars.Count == 0)
-                    Settings.Tune.BaseIntensities = CarSetupStore.FromSnapshot(ts.Backup);
+                if (Settings.Tune.BaseIntensities.Count == 0) Settings.Tune.BaseIntensities = CarSetupStore.FromSnapshot(ts.Backup);
                 SaveSettings();
-                LogEvent("TUNE START " + _carName);
+                LogEvent((reference ? "TUNE REFERENCE " : "TUNE START ") + _carName);
                 Note("Motion tune started for " + _carName + ": keep the car lapping in AI mode, nobody needs to sit in the rig");
             });
             why = null;
@@ -187,6 +229,18 @@ namespace SimSpares.AdaptiveMotion
             if (ts.Phase != TunePhase.Done) return;
             var now = MotionApi.Read();
             string car = _carName;
+            if (ts.MeasureOnly)
+            {
+                int n = Settings.Tune.Targets.TakeFrom(ts.Results);
+                Settings.Tune.ReferenceCar = car;
+                bool others = Settings.Tune.Cars.Keys.Any(k => !string.Equals(k, car, StringComparison.OrdinalIgnoreCase));
+                Settings.Tune.Cars[car] = new CarSetup { Car = car, Track = _trackName, When = DateTime.Now, IntensityByEffectName = CarSetupStore.FromSnapshot(now), PeakDemand = ts.PeakDemand };
+                Settings.TuneInProgress = false; Settings.TuneBackup = null; _appliedCar = car;
+                SaveSettings();
+                LogEvent("TUNE REFERENCE DONE " + car);
+                Note("Reference car " + car + " measured: " + n + " effect targets taken over, nothing changed in SimHub" + (others ? ". Re-tune the other cars to match it." : "."));
+                return;
+            }
             Settings.Tune.Cars[car] = new CarSetup { Car = car, Track = _trackName, When = DateTime.Now, IntensityByEffectName = CarSetupStore.FromSnapshot(now), PeakDemand = ts.PeakDemand };
             Settings.TuneInProgress = false; Settings.TuneBackup = null;
             _appliedCar = car;
@@ -207,6 +261,8 @@ namespace SimSpares.AdaptiveMotion
         private void ApplyCar(string car)
         {
             var snap = MotionApi.Read();
+            _activeProfile = snap.Name;
+            if (!string.Equals(snap.Name, Settings.Tune.ProfileName, StringComparison.Ordinal)) return;   // never touch another profile
             var want = Settings.Tune.IntensitiesFor(car);
             int n = 0;
             foreach (var e in snap.Effects)

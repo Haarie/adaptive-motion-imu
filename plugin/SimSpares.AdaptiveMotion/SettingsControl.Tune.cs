@@ -12,8 +12,10 @@ namespace SimSpares.AdaptiveMotion
     /// <summary>Tune tab: tune SimHub's six platform effects for the loaded car while it laps in AI mode.</summary>
     public partial class SettingsControl
     {
+        private TextBlock _tProfile, _tRefText;
+        private readonly Dictionary<TuneEffect, TextBox> _tTargetBoxes = new Dictionary<TuneEffect, TextBox>();
         private TextBlock _tCar, _tStatus, _tBlockers, _tResults, _tCarSetup, _tScaleText;
-        private Button _tStart, _tStop, _tScaleApply;
+        private Button _tStart, _tStop, _tScaleApply, _tRef;
         private StackPanel _tCars;
         private string _tCarsKey;
 
@@ -25,13 +27,20 @@ namespace SimSpares.AdaptiveMotion
             var intro = new StackPanel();
             intro.Children.Add(new TextBlock { Text = "MOTION AUTO-TUNE", FontWeight = FontWeights.Bold, FontSize = 15, Foreground = new SolidColorBrush(Color.FromRgb(0xA6, 0xFF, 0x4D)) });
             intro.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(0xF3, 0xF5, 0xF1)), Margin = new Thickness(0, 4, 0, 0),
-                Text = "Start a session with the car on track in AI mode, then press Start tune. The plugin switches SimHub's platform effects to " +
+                Text = "Work in a clone of your SimHub profile: select the clone in SimHub and press Use active SimHub profile; the plugin never changes another profile. " +
+                       "Start a session with the car on track in AI mode, then press Start tune. The plugin switches SimHub's platform effects to " +
                        "isolation one at a time (Surge, Sway, Pitch, Roll, Heave, Traction loss), measures the seat for two laps and sets the effect's " +
-                       "strength so every car gives the same cue per g. One check lap with all effects follows. About 30 minutes (each step ends after its laps or 3 minutes). " +
+                       "strength so every car gives the same cue per g, but never past the effect's Travel limit (raise that in SimHub for more). One check lap with all effects follows. About 30 minutes (each step ends after its laps or 3 minutes). " +
                        "You may sit in the rig as when driving; Stop (or closing the game) puts SimHub's effects back as they were." });
             root.Children.Add(new Border { Child = intro, Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 0, 6), CornerRadius = new CornerRadius(2),
                 BorderThickness = new Thickness(2), BorderBrush = new SolidColorBrush(Color.FromRgb(0x26, 0x2B, 0x27)), Background = new SolidColorBrush(Color.FromRgb(0x17, 0x1B, 0x19)) });
 
+            _tProfile = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 2) };
+            root.Children.Add(_tProfile);
+            root.Children.Add(Buttons(Btn("Use active SimHub profile", () => _p.BindTuneProfile())));
+            var tl = Check(s.TuneIncludeTractionLoss, v => { s.TuneIncludeTractionLoss = v; _p.SaveSettings(); });
+            tl.Content = "Include Rear traction loss (only when you drive the laps yourself: the AI hardly slides)";
+            root.Children.Add(tl);
             _tCar = new TextBlock { FontWeight = FontWeights.Bold, Margin = new Thickness(0, 2, 0, 2) };
             root.Children.Add(_tCar);
             _tStart = SsDialog.MakeButton("START TUNE", true);
@@ -46,7 +55,17 @@ namespace SimSpares.AdaptiveMotion
             _tStop = SsDialog.MakeButton("STOP (RESTORE EFFECTS)", false);
             _tStop.Margin = new Thickness(0, 4, 8, 4);
             _tStop.Click += (o, e) => _p.StopTune("stopped by you");
-            var bp = new WrapPanel(); bp.Children.Add(_tStart); bp.Children.Add(_tStop);
+            _tRef = SsDialog.MakeButton("MEASURE REFERENCE CAR", false);
+            _tRef.Margin = new Thickness(0, 4, 8, 4);
+            _tRef.ToolTip = "Measures this car as you set it up in SimHub, changes nothing, and makes its response the target for every other car.";
+            _tRef.Click += (o, e) =>
+            {
+                var pre = _p.TuneBlockers();
+                if (pre.Count > 0) { SsDialog.Show(this, "TUNE NOT READY", "The measurement cannot start yet:", pre, SsDialog.Kind.Info); return; }
+                if (!_p.StartTune(true, out var why))
+                    SsDialog.Show(this, "MEASUREMENT DID NOT START", "The measurement did not start:", why.Split(new[] { "; " }, StringSplitOptions.RemoveEmptyEntries), SsDialog.Kind.Warning);
+            };
+            var bp = new WrapPanel(); bp.Children.Add(_tRef); bp.Children.Add(_tStart); bp.Children.Add(_tStop);
             root.Children.Add(bp);
 
             _tStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Consolas"), Margin = new Thickness(0, 4, 0, 0) };
@@ -68,11 +87,14 @@ namespace SimSpares.AdaptiveMotion
             root.Children.Add(_tCarSetup);
 
             root.Children.Add(Header("Targets (same for every car; a change applies to all tuned cars)"));
+            _tRefText = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
+            root.Children.Add(_tRefText);
             foreach (var e in TuneEffects.Order)
             {
                 var eff = e;
-                root.Children.Add(Row(TuneEffects.SimHubName(e) + " (" + TuneEffects.Unit(e) + ")",
-                    Num(Math.Round(s.Tune.Targets.PerUnit[e], 3), v => { if (v > 0 && Math.Abs(v - s.Tune.Targets.PerUnit[eff]) > 1e-9) _p.SetTuneTarget(eff, v); })));
+                var tb = Num(Math.Round(s.Tune.Targets.PerUnit[e], 3), v => { if (v > 0 && Math.Abs(v - s.Tune.Targets.PerUnit[eff]) > 1e-9) _p.SetTuneTarget(eff, v); });
+                _tTargetBoxes[e] = tb;
+                root.Children.Add(Row(TuneEffects.SimHubName(e) + " (" + TuneEffects.Unit(e) + ")", tb));
             }
 
             root.Children.Add(Header("Tuned cars"));
@@ -90,7 +112,21 @@ namespace SimSpares.AdaptiveMotion
             string ct = !_p.GameRunning ? "No game running" : string.IsNullOrEmpty(car) ? "Game running, car not known yet"
                 : "Car: " + car + (string.IsNullOrEmpty(_p.TrackName) ? "" : "   Track: " + _p.TrackName) + (_p.CarTuned ? "   (tuned)" : "   (not tuned yet)");
             if (_tCar.Text != ct) _tCar.Text = ct;
+            string pt = "Auto-tune profile: " + (string.IsNullOrEmpty(_p.TuneProfile) ? "not chosen" : _p.TuneProfile) +
+                        "\nSimHub active profile: " + (_p.ActiveProfile ?? "unknown (Motion API not answering)") +
+                        (string.IsNullOrEmpty(_p.TuneProfile) ? "" : _p.TuneProfileActive ? "   (OK)" : "   (not the auto-tune profile: nothing is tuned or applied)");
+            if (_tProfile.Text != pt) _tProfile.Text = pt;
+            string rt0 = string.IsNullOrEmpty(s.Tune.ReferenceCar) ? "Reference car: none yet. Set up one car the way you like it in SimHub and press MEASURE REFERENCE CAR; until then the default targets are used." : "Reference car: " + s.Tune.ReferenceCar + " (targets below are its measured response)";
+            if (_tRefText.Text != rt0) _tRefText.Text = rt0;
+            foreach (var kv in _tTargetBoxes)
+            {
+                if (kv.Value.IsKeyboardFocusWithin) continue;
+                string v = Math.Round(s.Tune.Targets.PerUnit[kv.Key], 3).ToString(CultureInfo.InvariantCulture);
+                if (kv.Value.Text != v) kv.Value.Text = v;
+            }
+            _tProfile.Foreground = _p.TuneProfileActive ? OkBrush : TodoBrush;
             _tStart.IsEnabled = !tuning;
+            _tRef.IsEnabled = !tuning;
             _tStop.IsEnabled = tuning;
 
             var ts = _p.Tune;

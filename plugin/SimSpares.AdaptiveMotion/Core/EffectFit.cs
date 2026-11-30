@@ -2,7 +2,7 @@ using System;
 
 namespace SimSpares.AdaptiveMotion.Core
 {
-    public sealed class FitResult { public double Slope; public double R2; public int N; }
+    public sealed class FitResult { public double Slope; public double R2; public int N; public double LagSec; }
 
     /// <summary>
     /// Response of one motion effect: seat response y against game input x, y delayed by the rig (lagSec).
@@ -32,7 +32,22 @@ namespace SimSpares.AdaptiveMotion.Core
             double ssTot = syy - sy * sy / m;
             double r2 = ssTot > 0 ? 1 - ssRes / ssTot : 0;
             if (r2 < 0.5) return null;
-            return new FitResult { Slope = slope, R2 = r2, N = m };
+            return new FitResult { Slope = slope, R2 = r2, N = m, LagSec = lagSec };
+        }
+
+        /// <summary>
+        /// Fit with the delay searched between lagMin and lagMax (20 ms steps): SimHub's effect smoothing adds a delay
+        /// that depends on the setting, so the best-correlated delay is used instead of a fixed one.
+        /// </summary>
+        public static FitResult FitBestLag(double[] x, double[] y, double[] t, double lagMin, double lagMax, double yMin, double yMax, int minN = 300)
+        {
+            FitResult best = null;
+            for (double lag = lagMin; lag <= lagMax + 1e-9; lag += 0.02)
+            {
+                var f = Fit(x, y, t, lag, yMin, yMax, minN);
+                if (f != null && (best == null || f.R2 > best.R2)) best = f;
+            }
+            return best;
         }
     }
 }

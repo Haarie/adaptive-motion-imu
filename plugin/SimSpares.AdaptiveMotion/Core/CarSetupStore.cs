@@ -19,6 +19,21 @@ namespace SimSpares.AdaptiveMotion.Core
         public Dictionary<string, CarSetup> Cars = new Dictionary<string, CarSetup>(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, double> BaseIntensities = new Dictionary<string, double>();
         public TargetTable Targets = TargetTable.Defaults();
+        /// <summary>The SimHub profile the tune works in; values are only tuned and applied while it is active.</summary>
+        public string ProfileName;
+        /// <summary>The car whose measured response is the target for all cars (empty = the default targets).</summary>
+        public string ReferenceCar;
+
+        /// <summary>Bind to a profile. A different profile starts clean (its strengths differ); returns true if it changed.</summary>
+        public bool BindProfile(string name)
+        {
+            if (string.Equals(ProfileName, name, StringComparison.Ordinal)) return false;
+            ProfileName = name;
+            Cars.Clear();
+            BaseIntensities.Clear();
+            ReferenceCar = null; Targets = TargetTable.Defaults();
+            return true;
+        }
 
         public static string Key(string effect, string range) => effect + "|" + range;
 

@@ -18,6 +18,10 @@ namespace SimSpares.AdaptiveMotion.Core
     {
         public string Id;
         public double Pct, MinPct = 1, MaxPct = 400;   // SimHub's "motion strength" (Easy mode %, 100 = SimHub default)
+        /// <summary>Game input at which this range reaches its travel limit, in the tune's units (g or °); 0 = unknown.</summary>
+        public double InputLimit;
+        /// <summary>The range's travel limit (° or mm).</summary>
+        public double OutputLimit;
     }
 
     public sealed class EffectState
@@ -28,11 +32,12 @@ namespace SimSpares.AdaptiveMotion.Core
         /// <summary>The first range's strength: what the reports show.</summary>
         public double IntensityPct => Ranges.Count > 0 ? Ranges[0].Pct : double.NaN;
         public EffectState Clone() => new EffectState { Name = Name, EffectId = EffectId, Enabled = Enabled, Isolated = Isolated,
-            Ranges = Ranges.Select(r => new RangeState { Id = r.Id, Pct = r.Pct, MinPct = r.MinPct, MaxPct = r.MaxPct }).ToList() };
+            Ranges = Ranges.Select(r => new RangeState { Id = r.Id, Pct = r.Pct, MinPct = r.MinPct, MaxPct = r.MaxPct, InputLimit = r.InputLimit, OutputLimit = r.OutputLimit }).ToList() };
     }
 
     public sealed class ProfileSnapshot
     {
+        public string Name;
         public List<EffectState> Effects = new List<EffectState>();
         public EffectState Find(string name) => Effects?.FirstOrDefault(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase));
     }
@@ -52,6 +57,7 @@ namespace SimSpares.AdaptiveMotion.Core
         public TuneEffect Effect;
         public double? SlopeBefore, SlopeAfter, IntensityBefore, IntensityAfter;
         public string Note;
+        internal double SlopeAfterPending;   // slope seen in a confirmation that led to a correction
     }
 
     public static class TuneRecovery
@@ -90,11 +96,22 @@ namespace SimSpares.AdaptiveMotion.Core
 
         public const int MeasureLaps = 2, ConfirmLaps = 1, CheckLaps = 1;
         public const double ConfirmTolerance = 0.05;
+        /// <summary>Largest increase per step (x2): SimHub's strength is not linear near the travel limit.</summary>
+        public const double MaxStep = 2.0;
+        /// <summary>After a change the slope must reach this share of what the change should give, else the effect is at its ceiling.</summary>
+        public const double MinLinearity = 0.7;
+        /// <summary>The effect's limit input stays at least p98(|input|) / Knee: the car's normal inputs stay below the soft limit.</summary>
+        public const double Knee = 0.85;
+        /// <summary>Traction loss needs slides; the AI hardly slides, so it is only tuned when asked (own laps).</summary>
+        public bool IncludeTractionLoss;
+        /// <summary>Reference run: measure every effect as it is, change nothing (the results become the targets).</summary>
+        public bool MeasureOnly;
 
         int _index;
         EffectResult _cur;
         EffectState _eff;
         bool _corrected;
+        double _expected = double.NaN;   // slope the last change should give
         double _segT0 = double.NaN; int _segLaps0;
         readonly List<double> _x = new List<double>(), _y = new List<double>(), _t = new List<double>();
         double _limit = 7;
@@ -149,7 +166,8 @@ namespace SimSpares.AdaptiveMotion.Core
             {
                 if (Phase == TunePhase.Checking) { Phase = TunePhase.Done; return; }
                 double target = Targets.PerUnit[Current];
-                var fit = EffectFit.Fit(_x.ToArray(), _y.ToArray(), _t.ToArray(), _lag, 0.10 * _limit, 0.80 * _limit);   // from 0.7° (at 7°): body pitch/roll is small
+                // delay searched from the rig delay up to 0.6 s (effect smoothing); small signals count down to 2 % of the limit
+                var fit = EffectFit.FitBestLag(_x.ToArray(), _y.ToArray(), _t.ToArray(), Math.Min(_lag, 0.6), 0.6, 0.02 * _limit, 0.80 * _limit);
                 // Game and IMU sign conventions differ per effect (and SimHub may be set to invert one on purpose):
                 // the tune sets the size of the response and leaves its direction to SimHub.
                 double slope = fit == null ? double.NaN : Math.Abs(fit.Slope);
@@ -157,6 +175,7 @@ namespace SimSpares.AdaptiveMotion.Core
                 {
                     if (fit == null) { _cur.Note = "no input (too little signal to measure): kept"; NextEffect(); return; }
                     _cur.SlopeBefore = slope;
+                    if (MeasureOnly) { _cur.Note = "measured (reference)"; NextEffect(); return; }
                     var f0 = Factor(slope, target, out bool clamped);
                     if (f0 == null) { _cur.Note = "no response: kept"; NextEffect(); return; }
                     ScaleRanges(f0.Value, clamped);
@@ -165,9 +184,20 @@ namespace SimSpares.AdaptiveMotion.Core
                 }
                 // Confirming
                 if (fit == null) { _cur.Note = Join(_cur.Note, "confirmation inconclusive"); NextEffect(); return; }
+                if (_expected > 0 && slope / _expected < MinLinearity)
+                {
+                    // the change did not give what it should: the effect runs into its travel limit / soft limiter
+                    PutBack();
+                    _cur.SlopeAfter = null;
+                    _cur.Note = Join(_cur.Note, string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "response flattens (effect at its ceiling, got {0:F0} % of the expected change): kept as it was; raise its Travel limit in SimHub for more", 100 * slope / _expected));
+                    NextEffect();
+                    return;
+                }
                 double ratio = slope / target;
                 if (Math.Abs(ratio - 1) > ConfirmTolerance && !_corrected)
                 {
+                    _cur.SlopeAfterPending = slope;
                     var f1 = Factor(slope, target, out bool clamped);
                     if (f1 != null)
                     {
@@ -192,26 +222,67 @@ namespace SimSpares.AdaptiveMotion.Core
             clamped = false;
             if (!(slope > 0) || !(target > 0)) return null;
             double f = target / slope;
+            f = Math.Min(MaxStep, f);   // up at most x2 per step; down is always safe (less motion)
+            // ceiling: after the change each range's limit input (InputLimit / f) must stay above the car's normal inputs
+            double cap = double.PositiveInfinity;
+            foreach (var r in _eff.Ranges)
+            {
+                if (!(r.InputLimit > 0)) continue;
+                double p98 = P98(r.Id);
+                if (p98 > 0) cap = Math.Min(cap, r.InputLimit * Knee / p98);
+            }
+            if (f > cap) { double nf = Math.Max(cap, Math.Min(1, f)); if (nf < f) _capped = true; f = nf; }
+            // SimHub's editable bounds only ever limit the factor
             foreach (var r in _eff.Ranges)
             {
                 if (!(r.Pct > 0)) continue;
-                var v = TuneMath.NewIntensity(r.Pct, slope, target, r.MinPct, r.MaxPct, out bool c);
-                if (v == null) return null;
-                if (c) { clamped = true; f = f > 1 ? Math.Min(f, v.Value / r.Pct) : Math.Max(f, v.Value / r.Pct); }
+                if (r.Pct * f > r.MaxPct) { f = r.MaxPct / r.Pct; clamped = true; }
+                if (r.Pct * f < r.MinPct) { f = r.MinPct / r.Pct; clamped = true; }
             }
             return f;
         }
 
+        bool _capped;
+
+        /// <summary>98th percentile of |input| on the side a range serves (Negative / Positive ranges, else both).</summary>
+        double P98(string rangeId)
+        {
+            bool neg = rangeId != null && rangeId.IndexOf("Negative", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool pos = rangeId != null && rangeId.IndexOf("Positive", StringComparison.OrdinalIgnoreCase) >= 0;
+            var a = _x.Where(v => !double.IsNaN(v) && (!neg || v < 0) && (!pos || v > 0)).Select(Math.Abs).OrderBy(v => v).ToList();
+            if (a.Count < 50) return 0;
+            return a[(int)Math.Min(a.Count - 1, Math.Round(0.98 * (a.Count - 1)))];
+        }
+
+        void PutBack()
+        {
+            var b = Backup.Find(_eff.Name);
+            if (b == null) return;
+            foreach (var r in _eff.Ranges)
+            {
+                var o = b.Ranges.FirstOrDefault(q => q.Id == r.Id);
+                if (o == null) continue;
+                _api.SetIntensity(_eff.EffectId, r.Id, o.Pct);
+                r.InputLimit = o.InputLimit; r.Pct = o.Pct;
+            }
+            _cur.IntensityAfter = null;
+        }
+
         void ScaleRanges(double f, bool clamped)
         {
+            _expected = (_cur.SlopeAfterPending > 0 ? _cur.SlopeAfterPending : _cur.SlopeBefore.GetValueOrDefault()) * f;
             foreach (var r in _eff.Ranges)
             {
                 double v = r.Pct * f;
                 _api.SetIntensity(_eff.EffectId, r.Id, v);
                 r.Pct = v;
+                if (r.InputLimit > 0) r.InputLimit /= f;
             }
             _cur.IntensityAfter = _eff.IntensityPct;
             if (clamped) _cur.Note = Join(_cur.Note, "limited by SimHub's range");
+            if (_capped && (_cur.Note == null || !_cur.Note.Contains("travel limit")))
+                _cur.Note = Join(_cur.Note, "limited by its travel limit (target not reached; raise Travel limit in SimHub for more)");
+            _capped = false;
         }
 
         void NextEffect()
@@ -231,6 +302,8 @@ namespace SimSpares.AdaptiveMotion.Core
                     var st = Backup.Find(TuneEffects.SimHubName(e));
                     _cur = new EffectResult { Effect = e };
                     Results.Add(_cur);
+                    _expected = double.NaN; _capped = false;
+                    if (e == TuneEffect.TractionLossToRoll && !IncludeTractionLoss) { _cur.Note = "not tuned in AI laps (the AI hardly slides): kept"; continue; }
                     if (st == null || string.IsNullOrEmpty(st.EffectId) || st.Ranges.Count == 0) { _cur.Note = "not in the SimHub profile: skipped"; continue; }
                     _eff = st.Clone();
                     _cur.IntensityBefore = st.IntensityPct;
