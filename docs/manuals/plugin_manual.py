@@ -345,6 +345,10 @@ body += [PageBreak(), H1("12  Motion auto-tune"),
            "The result is stored per car and applied when you load that car, as long as the auto-tune profile is active.",
            "Changing a strength by hand in SimHub is fine: the plugin sees it within 5 seconds and keeps it for the loaded car "
            "(or for untuned cars). For the reference car, press MEASURE REFERENCE CAR afterwards so the targets follow."]),
+    P("Surge to pitch is measured and tuned separately for acceleration and braking, because SimHub has a separate Response "
+      "for each and a car pitches differently under each (for example 1.6 °/g accelerating, 0.7 °/g braking). The Tune tab shows "
+      "both targets below the target row; the Surge box there is their average, and changing it scales both. A reference measured "
+      "with plugin 1.5.2 or older has one Surge target: press MEASURE REFERENCE CAR once more to get one per side."),
     H2("Car types"),
     P("Every car has a type: Formula, Prototype, GT, Touring, Road, Rally or Drift. The plugin guesses it from the game and the car name "
       "(rally games are Rally, a name with GT is GT, and so on); change it with the dropdown on the Tune tab. Each type has a percentage "
@@ -412,6 +416,6 @@ body += [PageBreak(), H1("13  Troubleshooting"),
 ]
 
 doc = ManualDoc(OUT, "Adaptive Motion IMU\nSimHub Plugin", "Setup, verification, closed loop, nullCAT",
-                "Plugin manual v2.4 · plugin 1.5.0 · firmware 1.3.1 · December 2026", "Sim racing motion · closed loop")
+                "Plugin manual v2.5 · plugin 1.5.3 · firmware 1.3.1 · December 2026", "Sim racing motion · closed loop")
 doc.build(story + start(body))
 print("wrote", OUT)

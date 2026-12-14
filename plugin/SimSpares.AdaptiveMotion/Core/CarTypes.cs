@@ -20,6 +20,8 @@ namespace SimSpares.AdaptiveMotion.Core
         public Dictionary<TuneEffect, double> Measured = new Dictionary<TuneEffect, double>();
         /// <summary>The reference car's SimHub strengths ("Effect|Range" → %), used for the effects the tune cannot measure.</summary>
         public Dictionary<string, double> ReferenceStrengths = new Dictionary<string, double>();
+        /// <summary>Side targets measured on this type's reference car ("Effect|sign").</summary>
+        public Dictionary<string, double> MeasuredSides = new Dictionary<string, double>();
         public bool HasOwnReference => !string.IsNullOrEmpty(ReferenceCar);
     }
 

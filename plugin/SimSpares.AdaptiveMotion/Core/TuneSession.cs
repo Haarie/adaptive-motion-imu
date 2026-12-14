@@ -57,6 +57,8 @@ namespace SimSpares.AdaptiveMotion.Core
         public TuneEffect Effect;
         public double? SlopeBefore, SlopeAfter, IntensityBefore, IntensityAfter;
         public string Note;
+        /// <summary>Effects with separate acceleration / braking ranges: response per input side (-1 = x &lt; 0, +1 = x &gt; 0).</summary>
+        public Dictionary<int, double> SideBefore = new Dictionary<int, double>(), SideAfter = new Dictionary<int, double>();
         internal double SlopeAfterPending;   // slope seen in a confirmation that led to a correction
     }
 
@@ -165,6 +167,7 @@ namespace SimSpares.AdaptiveMotion.Core
             try
             {
                 if (Phase == TunePhase.Checking) { Phase = TunePhase.Done; return; }
+                if (_split) { EndSegmentSplit(); return; }
                 double target = Targets.PerUnit[Current];
                 // delay searched from the rig delay up to 0.6 s (effect smoothing); small signals count down to 2 % of the limit
                 var fit = EffectFit.FitBestLag(_x.ToArray(), _y.ToArray(), _t.ToArray(), Math.Min(_lag, 0.6), 0.6, 0.02 * _limit, 0.80 * _limit);
@@ -244,6 +247,118 @@ namespace SimSpares.AdaptiveMotion.Core
 
         bool _capped;
 
+        // ---- effects with separate acceleration / braking ranges (Surge to pitch): each side measured and tuned on its own ----
+        bool _split;
+        readonly Dictionary<int, double> _sideExpected = new Dictionary<int, double>();
+        readonly HashSet<int> _sideDone = new HashSet<int>();
+
+        static int Side(string rangeId)
+        {
+            if (rangeId == null) return 0;
+            if (rangeId.IndexOf("Negative", StringComparison.OrdinalIgnoreCase) >= 0) return -1;
+            if (rangeId.IndexOf("Positive", StringComparison.OrdinalIgnoreCase) >= 0) return 1;
+            return 0;
+        }
+
+        static string SideName(TuneEffect e, int sign) => e == TuneEffect.SurgeToPitch ? (sign < 0 ? "acceleration" : "braking") : (sign < 0 ? "negative" : "positive");
+
+        string SidesText(Dictionary<int, double> d) => string.Join(", ", d.OrderBy(k => k.Key).Select(k =>
+            SideName(Current, k.Key) + " " + k.Value.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)));
+
+        void EndSegmentSplit()
+        {
+            double[] X = _x.ToArray(), Y = _y.ToArray(), T = _t.ToArray();
+            var fits = new Dictionary<int, double>();
+            foreach (int sgn in new[] { -1, 1 })
+            {
+                var f = EffectFit.FitBestLag(X, Y, T, Math.Min(_lag, 0.6), 0.6, 0.02 * _limit, 0.80 * _limit, 300, sgn);
+                if (f != null) fits[sgn] = Math.Abs(f.Slope);
+            }
+            if (Phase == TunePhase.Measuring)
+            {
+                if (fits.Count == 0) { _cur.Note = "no input (too little signal to measure): kept"; NextEffect(); return; }
+                foreach (var kv in fits) _cur.SideBefore[kv.Key] = kv.Value;
+                _cur.SlopeBefore = fits.Values.Average();
+                if (MeasureOnly) { _cur.Note = "measured (reference): " + SidesText(fits); NextEffect(); return; }
+                if (!ApplySides(fits)) { _cur.Note = "no response: kept"; NextEffect(); return; }
+                Begin(TunePhase.Confirming);
+                return;
+            }
+            // Confirming
+            if (fits.Count == 0) { _cur.Note = Join(_cur.Note, "confirmation inconclusive"); NextEffect(); return; }
+            foreach (var kv in fits.ToList())
+            {
+                if (_sideExpected.TryGetValue(kv.Key, out var ex) && ex > 0 && kv.Value / ex < MinLinearity && !_sideDone.Contains(kv.Key))
+                {
+                    PutBackSide(kv.Key);
+                    _sideDone.Add(kv.Key);
+                    _cur.Note = Join(_cur.Note, SideName(Current, kv.Key) + " flattens (at its ceiling): kept as it was");
+                }
+            }
+            var off = fits.Where(kv => !_sideDone.Contains(kv.Key) && Math.Abs(kv.Value / Targets.Target(Current, kv.Key) - 1) > ConfirmTolerance)
+                          .ToDictionary(kv => kv.Key, kv => kv.Value);
+            if (off.Count > 0 && !_corrected && ApplySides(off))
+            {
+                _corrected = true; _cur.Note = Join(_cur.Note, "corrected once");
+                Begin(TunePhase.Confirming);
+                return;
+            }
+            foreach (var kv in fits) _cur.SideAfter[kv.Key] = kv.Value;
+            _cur.SlopeAfter = fits.Values.Average();
+            _cur.Note = Join(_cur.Note, "now " + SidesText(fits));
+            NextEffect();
+        }
+
+        /// <summary>Set each side's range to its own target (step limit, ceiling and SimHub bounds as for one range). True if any range was set.</summary>
+        bool ApplySides(Dictionary<int, double> slopes)
+        {
+            bool any = false, capped = false, clamped = false;
+            foreach (var r in _eff.Ranges)
+            {
+                int sgn = Side(r.Id);
+                if (sgn == 0 || _sideDone.Contains(sgn) || !slopes.TryGetValue(sgn, out var slope) || !(slope > 0) || !(r.Pct > 0)) continue;
+                double target = Targets.Target(Current, sgn);
+                if (!(target > 0)) continue;
+                double f = Math.Min(MaxStep, target / slope);
+                if (r.InputLimit > 0)
+                {
+                    double p98 = P98(r.Id);
+                    if (p98 > 0)
+                    {
+                        double cap = r.InputLimit * Knee / p98;
+                        if (f > cap) { double nf = Math.Max(cap, Math.Min(1, f)); if (nf < f) capped = true; f = nf; }
+                    }
+                }
+                if (r.Pct * f > r.MaxPct) { f = r.MaxPct / r.Pct; clamped = true; }
+                if (r.Pct * f < r.MinPct) { f = r.MinPct / r.Pct; clamped = true; }
+                double v = r.Pct * f;
+                _api.SetIntensity(_eff.EffectId, r.Id, v);
+                r.Pct = v;
+                if (r.InputLimit > 0) r.InputLimit /= f;
+                _sideExpected[sgn] = slope * f;
+                any = true;
+            }
+            _cur.IntensityAfter = _eff.IntensityPct;
+            if (clamped) _cur.Note = Join(_cur.Note, "limited by SimHub's range");
+            if (capped && (_cur.Note == null || !_cur.Note.Contains("travel limit")))
+                _cur.Note = Join(_cur.Note, "limited by its travel limit (target not reached; raise Travel limit in SimHub for more)");
+            return any;
+        }
+
+        void PutBackSide(int sgn)
+        {
+            var b = Backup.Find(_eff.Name);
+            if (b == null) return;
+            foreach (var r in _eff.Ranges.Where(x => Side(x.Id) == sgn))
+            {
+                var o = b.Ranges.FirstOrDefault(q => q.Id == r.Id);
+                if (o == null) continue;
+                _api.SetIntensity(_eff.EffectId, r.Id, o.Pct);
+                r.InputLimit = o.InputLimit; r.Pct = o.Pct;
+            }
+            _cur.IntensityAfter = _eff.IntensityPct;
+        }
+
         /// <summary>98th percentile of |input| on the side a range serves (Negative / Positive ranges, else both).</summary>
         double P98(string rangeId)
         {
@@ -307,6 +422,9 @@ namespace SimSpares.AdaptiveMotion.Core
                     if (st == null || string.IsNullOrEmpty(st.EffectId) || st.Ranges.Count == 0) { _cur.Note = "not in the SimHub profile: skipped"; continue; }
                     _eff = st.Clone();
                     _cur.IntensityBefore = st.IntensityPct;
+                    // per side only where both sides have a range, and the targets have sides (or when measuring a reference)
+                    _split = _eff.Ranges.Any(x => Side(x.Id) < 0) && _eff.Ranges.Any(x => Side(x.Id) > 0) && (MeasureOnly || Targets.HasSides(e));
+                    _sideExpected.Clear(); _sideDone.Clear();
                     _corrected = false;
                     _api.DisableAllIsolations();
                     _api.SetIsolated(st.EffectId, true);

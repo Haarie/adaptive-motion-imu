@@ -14,6 +14,7 @@ static partial class CoreTests
         Tune141Tests();
         Tune142Tests();
         CarTypeTests();
+        SurgeSplitTests();
     }
 
     // Fake SimHub Motion API: holds the six effects; each effect's seat response = base[e] * intensity/100 per unit input.
@@ -47,7 +48,7 @@ static partial class CoreTests
 
     // Drive the AI: 100 Hz samples, one lap every 60 s. respPerUnit[e] at 100 % intensity; inputs reach seat ~5° at target.
     static double DriveUntilDone(TuneSession ts, FakeApi api, Dictionary<TuneEffect, double> respPerUnit, double maxSec = 4000, string car = "lotus",
-                                 Func<TuneEffect, bool> noInput = null, Func<double, string> carAt = null, double ampScale = 1, double sat = double.PositiveInfinity, int delaySamples = 7)
+                                 Func<TuneEffect, bool> noInput = null, Func<double, string> carAt = null, double ampScale = 1, double sat = double.PositiveInfinity, int delaySamples = 7, Func<TuneEffect, double, double> seat = null)
     {
         double t = 0; var X = new Func<double, double>(s => Math.Sin(2 * Math.PI * 0.11 * s) + 0.4 * Math.Sin(2 * Math.PI * 0.37 * s + 1));
         var hist = new Queue<double>();
@@ -58,6 +59,7 @@ static partial class CoreTests
             double x = (noInput != null && noInput(e) && ts.Phase != TunePhase.Checking) ? 0.05 * X(t) : amp * X(t);
             hist.Enqueue(x); double xd = hist.Count > delaySamples ? hist.Dequeue() : 0;   // rig (+ smoothing) delay
             double y = ts.Phase == TunePhase.Checking ? 4.0 * X(t) : respPerUnit[e] * api.Intensity(e) / 100.0 * xd;
+            if (seat != null && ts.Phase != TunePhase.Checking) { double sy = seat(e, xd); if (!double.IsNaN(sy)) y = sy; }
             y = Math.Max(-sat, Math.Min(sat, y));
             if (noInput != null && noInput(e) && ts.Phase != TunePhase.Checking) y = 0;   // no input: the seat does not move   // effect ceiling (travel limit / soft limiter)
             ts.Add(new TuneSample { T = t, InputX = x, SeatY = y, SeatLimit = TuneEffects.IsHeave(e) && ts.Phase != TunePhase.Checking ? 0.6 : 7, Laps = (int)(t / 60), Car = carAt != null ? carAt(t) : car });
@@ -404,5 +406,59 @@ static partial class CoreTests
         Check(d.TypeOf("Lotus Evora GTC", "AssettoCorsa") == "GT" && d.Types["GT"].ReferenceCar == "Lotus Evora GTC" && Near(d.Types["GT"].Measured[TuneEffect.SwayToRoll], 1.51, 1e-9)
               && !d.Types["GT"].Measured.ContainsKey(TuneEffect.Heave) && Near(d.Types["GT"].ReferenceStrengths["Heave|ScalingRange"], 73, 1e-9), "MigrateTypes_ExistingReferenceBecomesGT");
         Check(d.TypeOf("Tatuus FA01", "AssettoCorsa") == "Formula", "TypeOf_UnassignedCar_IsGuessed");
+    }
+
+    // ---- 1.5.3: Surge to pitch measured and tuned per side (acceleration / braking) ---------------------------
+    static FakeApi SplitApi(double negPct, double posPct)
+    {
+        var api = new FakeApi();
+        api.Profile.Find("Surge to pitch").Ranges = new List<RangeState>
+        {
+            new RangeState { Id = "SeparateScalingRange.Negative", Pct = negPct, MinPct = 1, MaxPct = 400 },
+            new RangeState { Id = "SeparateScalingRange.Positive", Pct = posPct, MinPct = 1, MaxPct = 400 },
+        };
+        return api;
+    }
+
+    static void SurgeSplitTests()
+    {
+        var targets = TargetTable.Defaults();
+        var resp = new Dictionary<TuneEffect, double>(); foreach (var e in TuneEffects.Order) resp[e] = targets.PerUnit[e];
+        // seat: acceleration (x<0) 1.6 deg/g at 100 %, braking (x>0) 0.35 deg/g at 100 %  -> one slope fits badly
+        Func<FakeApi, Func<TuneEffect, double, double>> seat = api => (e, xd) => e != TuneEffect.SurgeToPitch ? double.NaN
+            : xd < 0 ? 1.6 * api.Range(e, "SeparateScalingRange.Negative") / 100 * xd : 0.35 * api.Range(e, "SeparateScalingRange.Positive") / 100 * xd;
+
+        // reference: both sides measured, nothing changed
+        {
+            var api = SplitApi(100, 100); var ts = new TuneSession(api, targets, "lotus", 0.07) { MeasureOnly = true }; ts.Start();
+            DriveUntilDone(ts, api, resp, seat: seat(api));
+            var r = ts.Results.First(x => x.Effect == TuneEffect.SurgeToPitch);
+            Check(r.SideBefore.ContainsKey(-1) && r.SideBefore.ContainsKey(1) && Near(r.SideBefore[-1], 1.6, 0.08) && Near(r.SideBefore[1], 0.35, 0.02)
+                  && !api.Calls.Any(c => c.StartsWith("Set ")), "Split_Reference_MeasuresBothSides");
+            var tt = TargetTable.Defaults(); tt.TakeFrom(ts.Results);
+            Check(Near(tt.Target(TuneEffect.SurgeToPitch, -1), r.SideBefore[-1], 1e-9) && Near(tt.Target(TuneEffect.SurgeToPitch, 1), r.SideBefore[1], 1e-9)
+                  && Near(tt.Target(TuneEffect.SwayToRoll, 1), tt.PerUnit[TuneEffect.SwayToRoll], 1e-9), "TakeFrom_StoresSideTargets");
+        }
+
+        // tune: each side goes to its own target (accel 0.8 -> 50 %, braking 0.7 -> 200 %)
+        {
+            var t2 = TargetTable.Defaults(); t2.SideTargets["SurgeToPitch|-1"] = 0.8; t2.SideTargets["SurgeToPitch|1"] = 0.7;
+            var api = SplitApi(100, 100); var ts = new TuneSession(api, t2, "e30", 0.07); ts.Start();
+            DriveUntilDone(ts, api, resp, car: "e30", seat: seat(api));
+            Check(Near(api.Range(TuneEffect.SurgeToPitch, "SeparateScalingRange.Negative"), 50, 3) && Near(api.Range(TuneEffect.SurgeToPitch, "SeparateScalingRange.Positive"), 200, 10),
+                  $"Split_Tune_EachSideToItsTarget ({api.Range(TuneEffect.SurgeToPitch, "SeparateScalingRange.Negative"):F0} / {api.Range(TuneEffect.SurgeToPitch, "SeparateScalingRange.Positive"):F0})");
+        }
+
+        // targets per type keep the sides (percentage applies to both)
+        {
+            var st = new CarSetupStore { ReferenceCar = "lotus" }; st.TypeByCar["lotus"] = "GT";
+            st.Targets.SideTargets["SurgeToPitch|-1"] = 1.6; st.Targets.SideTargets["SurgeToPitch|1"] = 0.7;
+            var f = st.TargetsFor("Formula");
+            Check(Near(f.Target(TuneEffect.SurgeToPitch, -1), 1.6 * 1.15, 1e-9) && Near(f.Target(TuneEffect.SurgeToPitch, 1), 0.7 * 1.15, 1e-9), "TargetsFor_KeepsSideTargets");
+            st.SetTarget(TuneEffect.SurgeToPitch, st.Targets.PerUnit[TuneEffect.SurgeToPitch] * 2);
+            Check(Near(st.Targets.Target(TuneEffect.SurgeToPitch, 1), 1.4, 1e-9), "SetTarget_ScalesSideTargets");
+            st.RegisterReference("GT", "lotus", new Dictionary<TuneEffect, double> { { TuneEffect.SurgeToPitch, 1.2 } }, new Dictionary<string, double>());
+            Check(!st.Targets.HasSides(TuneEffect.SurgeToPitch) && Near(st.Targets.Target(TuneEffect.SurgeToPitch, 1), 1.2, 1e-9), "RegisterReference_WithoutSides_ClearsOldSides");
+        }
     }
 }
