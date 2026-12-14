@@ -210,6 +210,7 @@ namespace SimSpares.AdaptiveMotion
             {
                 if (!Settings.Tune.TypeByCar.ContainsKey(_carName)) { string c0 = _carName, g0 = _gameName; _tuneWork.Add(() => { Settings.Tune.TypeByCar[c0] = CarTypes.Guess(g0, c0); SaveSettings(); }); }
                 _appliedCar = _carName;
+                _lastCar = _carName;
                 if (Settings.Tune.Cars.Count > 0 && Settings.Tune.BaseIntensities.Count > 0)
                 {
                     string car = _carName;
@@ -323,14 +324,21 @@ namespace SimSpares.AdaptiveMotion
         }
 
         public string CarName => _carName ?? "";
-        /// <summary>Type of the loaded car (chosen on the Tune tab, else guessed).</summary>
-        public string CarType => Settings.Tune.TypeOf(_carName, _gameName);
+        /// <summary>The loaded car, else the last car seen (also after a restart), so its type can be set without the game running.</summary>
+        public string LastCar => !string.IsNullOrEmpty(_carName) ? _carName : !string.IsNullOrEmpty(_lastCar) ? _lastCar : Settings.Tune.LastAppliedCar ?? "";
+        private string _lastCar;
+        /// <summary>Type of the loaded (or last) car (chosen on the Tune tab, else guessed).</summary>
+        public string CarType => Settings.Tune.TypeOf(LastCar, _gameName);
+        public string TypeOfCar(string car) => Settings.Tune.TypeOf(car);
 
-        /// <summary>UI: the loaded car's type.</summary>
-        public void SetCarType(string type)
+        /// <summary>UI: the loaded (or last) car's type.</summary>
+        public void SetCarType(string type) => SetCarType(LastCar, type);
+
+        /// <summary>UI: any car's type.</summary>
+        public void SetCarType(string car, string type)
         {
-            string car = _carName;
-            if (string.IsNullOrEmpty(car) || !Settings.Tune.Types.ContainsKey(type)) return;
+            if (string.IsNullOrEmpty(car) || string.IsNullOrEmpty(type) || !Settings.Tune.Types.ContainsKey(type)) return;
+            if (string.Equals(Settings.Tune.TypeOf(car), type, StringComparison.OrdinalIgnoreCase) && Settings.Tune.TypeByCar.ContainsKey(car)) return;
             Settings.Tune.TypeByCar[car] = type;
             SaveSettings();
             if (Settings.Tune.Cars.ContainsKey(car)) Note(car + " is now " + type + ": press START TUNE to tune it to the " + type + " targets");
