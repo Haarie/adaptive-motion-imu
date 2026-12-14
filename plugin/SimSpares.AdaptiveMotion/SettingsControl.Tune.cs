@@ -13,6 +13,21 @@ namespace SimSpares.AdaptiveMotion
     public partial class SettingsControl
     {
         private TextBlock _tProfile, _tRefText;
+        private ComboBox _tType;
+        private bool _tTypeSync;
+        private readonly Dictionary<string, TextBox> _tTypeBoxes = new Dictionary<string, TextBox>();
+        private readonly Dictionary<string, TextBlock> _tTypeSource = new Dictionary<string, TextBlock>();
+
+        private static string ShortName(TuneEffect e)
+        {
+            switch (e)
+            {
+                case TuneEffect.SurgeToPitch: return "Surge";
+                case TuneEffect.SwayToRoll: return "Sway";
+                case TuneEffect.TractionLossToRoll: return "Tr. loss";
+                default: return TuneEffects.SimHubName(e);
+            }
+        }
         private readonly Dictionary<TuneEffect, TextBox> _tTargetBoxes = new Dictionary<TuneEffect, TextBox>();
         private TextBlock _tCar, _tStatus, _tBlockers, _tResults, _tCarSetup, _tScaleText;
         private Button _tStart, _tStop, _tScaleApply, _tRef;
@@ -43,6 +58,14 @@ namespace SimSpares.AdaptiveMotion
             root.Children.Add(tl);
             _tCar = new TextBlock { FontWeight = FontWeights.Bold, Margin = new Thickness(0, 2, 0, 2) };
             root.Children.Add(_tCar);
+            _tType = new ComboBox { Width = 160, ItemsSource = CarTypes.All };
+            _tType.SelectionChanged += (o, e) =>
+            {
+                if (_tTypeSync) return;
+                var v = _tType.SelectedItem as string;
+                if (v != null && v != _p.CarType) _p.SetCarType(v);
+            };
+            root.Children.Add(Row("Car type of the loaded car (sets its targets; first guessed from game and name)", _tType));
             _tStart = SsDialog.MakeButton("START TUNE", true);
             _tStart.Margin = new Thickness(0, 4, 8, 4);
             _tStart.Click += (o, e) =>
@@ -86,7 +109,7 @@ namespace SimSpares.AdaptiveMotion
             _tCarSetup = new TextBlock { FontFamily = new FontFamily("Consolas"), TextWrapping = TextWrapping.Wrap };
             root.Children.Add(_tCarSetup);
 
-            root.Children.Add(Header("Targets (same for every car; a change applies to all tuned cars)"));
+            root.Children.Add(Header("Targets of the reference car (other types: percentages below; a change applies to the tuned cars)"));
             _tRefText = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
             root.Children.Add(_tRefText);
             foreach (var e in TuneEffects.Order)
@@ -95,6 +118,40 @@ namespace SimSpares.AdaptiveMotion
                 var tb = Num(Math.Round(s.Tune.Targets.PerUnit[e], 3), v => { if (v > 0 && Math.Abs(v - s.Tune.Targets.PerUnit[eff]) > 1e-9) _p.SetTuneTarget(eff, v); });
                 _tTargetBoxes[e] = tb;
                 root.Children.Add(Row(TuneEffects.SimHubName(e) + " (" + TuneEffects.Unit(e) + ")", tb));
+            }
+
+            root.Children.Add(Header("Car types (% per effect, relative to the reference car's type)"));
+            root.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4),
+                Text = "A type without its own reference uses these percentages on the reference car. Measure a car of that type as reference " +
+                       "(MEASURE REFERENCE CAR with that type selected) and the type follows that car instead. Heave and Traction loss, which the tune " +
+                       "cannot measure, take the percentage of the reference car's strength. A change applies to the tuned cars of that type." });
+            var head = new StackPanel { Orientation = Orientation.Horizontal };
+            head.Children.Add(new TextBlock { Width = 90, Text = "Type", FontWeight = FontWeights.Bold });
+            foreach (var e in TuneEffects.Order) head.Children.Add(new TextBlock { Width = 62, Text = ShortName(e), FontWeight = FontWeights.Bold });
+            head.Children.Add(new TextBlock { Text = "Source", FontWeight = FontWeights.Bold });
+            root.Children.Add(head);
+            foreach (var type in CarTypes.All)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 1, 0, 1) };
+                row.Children.Add(new TextBlock { Width = 90, Text = type, VerticalAlignment = VerticalAlignment.Center });
+                foreach (var e in TuneEffects.Order)
+                {
+                    string ty = type; var eff = e;
+                    var tb = new TextBox { Width = 56, Margin = new Thickness(0, 0, 6, 0) };
+                    tb.LostFocus += (o, a) =>
+                    {
+                        if (tb.IsReadOnly) return;
+                        if (double.TryParse(tb.Text.Replace("%", "").Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && v > 0 && v <= 400)
+                            _p.SetTypeFactor(ty, eff, v / 100);
+                        tb.Text = "";   // refreshed from the settings on the next tick
+                    };
+                    _tTypeBoxes[type + "|" + e] = tb;
+                    row.Children.Add(tb);
+                }
+                var src = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+                _tTypeSource[type] = src;
+                row.Children.Add(src);
+                root.Children.Add(row);
             }
 
             root.Children.Add(Header("Tuned cars"));
@@ -118,6 +175,28 @@ namespace SimSpares.AdaptiveMotion
             if (_tProfile.Text != pt) _tProfile.Text = pt;
             string rt0 = string.IsNullOrEmpty(s.Tune.ReferenceCar) ? "Reference car: none yet. Set up one car the way you like it in SimHub and press MEASURE REFERENCE CAR; until then the default targets are used." : "Reference car: " + s.Tune.ReferenceCar + " (targets below are its measured response)";
             if (_tRefText.Text != rt0) _tRefText.Text = rt0;
+            _tTypeSync = true;
+            string ct0 = _p.CarType;
+            if (!Equals(_tType.SelectedItem, ct0)) _tType.SelectedItem = ct0;
+            _tType.IsEnabled = !string.IsNullOrEmpty(_p.CarName) && !tuning;
+            _tTypeSync = false;
+            string refType = s.Tune.ReferenceType;
+            foreach (var type in CarTypes.All)
+            {
+                if (!s.Tune.Types.TryGetValue(type, out var ts0)) continue;
+                bool isRef = string.Equals(type, refType, StringComparison.OrdinalIgnoreCase);
+                foreach (var e in TuneEffects.Order)
+                {
+                    var tb = _tTypeBoxes[type + "|" + e];
+                    tb.IsReadOnly = isRef;
+                    if (tb.IsKeyboardFocusWithin) continue;
+                    string v = (ts0.Factor.TryGetValue(e, out var pf) ? pf * 100 : 100).ToString("0", CultureInfo.InvariantCulture);
+                    if (tb.Text != v) tb.Text = v;
+                }
+                string src = ts0.HasOwnReference ? "reference: " + ts0.ReferenceCar : "preset";
+                if (isRef) src += " (main reference type)";
+                if (_tTypeSource[type].Text != src) _tTypeSource[type].Text = src;
+            }
             foreach (var kv in _tTargetBoxes)
             {
                 if (kv.Value.IsKeyboardFocusWithin) continue;

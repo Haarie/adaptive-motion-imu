@@ -345,6 +345,22 @@ body += [PageBreak(), H1("12  Motion auto-tune"),
            "The result is stored per car and applied when you load that car, as long as the auto-tune profile is active.",
            "Changing a strength by hand in SimHub is fine: the plugin sees it within 5 seconds and keeps it for the loaded car "
            "(or for untuned cars). For the reference car, press MEASURE REFERENCE CAR afterwards so the targets follow."]),
+    H2("Car types"),
+    P("Every car has a type: Formula, Prototype, GT, Touring, Road, Rally or Drift. The plugin guesses it from the game and the car name "
+      "(rally games are Rally, a name with GT is GT, and so on); change it with the dropdown on the Tune tab. Each type has a percentage "
+      "per effect relative to the type of the reference car. START TUNE tunes a car to the targets of its type; Heave and Traction loss, "
+      "which the tune cannot measure, get the percentage of the reference car's strength."),
+    table([["Type", "Surge", "Sway", "Pitch", "Roll", "Heave", "Tr. loss", "Idea"],
+           ["GT", "100", "100", "100", "100", "100", "100", "The reference (Lotus)"],
+           ["Formula", "115", "100", "70", "60", "80", "80", "Hard braking, stiff car"],
+           ["Prototype", "110", "100", "75", "70", "85", "85", "Between Formula and GT"],
+           ["Touring", "100", "100", "120", "130", "110", "100", "More body roll and pitch"],
+           ["Road", "90", "90", "130", "140", "100", "100", "Soft, lots of body movement"],
+           ["Rally", "90", "90", "120", "120", "150", "150", "Bumps, jumps and slides"],
+           ["Drift", "90", "90", "100", "110", "100", "160", "Slides above all"]],
+          [0.13, 0.09, 0.09, 0.09, 0.09, 0.09, 0.1, 0.32]),
+    P("A type can also get its own reference: select the type, set the car up by hand and press MEASURE REFERENCE CAR. That type then "
+      "follows its own reference car instead of the percentages. Changing a percentage applies to the tuned cars of that type right away."),
     H2("Limits the tune keeps to"),
     table([["Rule", "Why"],
            ["Never past the effect's Travel limit: the input where the limit is reached stays above the car's normal inputs / 0.85", "Past it the motion is flat; every corner feels the same (1.4.0)"],
@@ -396,6 +412,6 @@ body += [PageBreak(), H1("13  Troubleshooting"),
 ]
 
 doc = ManualDoc(OUT, "Adaptive Motion IMU\nSimHub Plugin", "Setup, verification, closed loop, nullCAT",
-                "Plugin manual v2.3 · plugin 1.4.2 · firmware 1.3.1 · November 2026", "Sim racing motion · closed loop")
+                "Plugin manual v2.4 · plugin 1.5.0 · firmware 1.3.1 · December 2026", "Sim racing motion · closed loop")
 doc.build(story + start(body))
 print("wrote", OUT)

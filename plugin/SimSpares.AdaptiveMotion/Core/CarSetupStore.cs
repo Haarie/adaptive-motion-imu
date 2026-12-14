@@ -26,6 +26,97 @@ namespace SimSpares.AdaptiveMotion.Core
         /// <summary>The strengths the plugin last put in (or found in) SimHub, and for which car: a later difference is a hand edit.</summary>
         public Dictionary<string, double> LastApplied = new Dictionary<string, double>();
         public string LastAppliedCar;
+        /// <summary>Car → type, as chosen on the Tune tab (or first guessed).</summary>
+        public Dictionary<string, string> TypeByCar = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, CarTypeSetup> Types = CarTypes.Defaults();
+
+        public string TypeOf(string car, string game = "")
+        {
+            if (!string.IsNullOrEmpty(car) && TypeByCar.TryGetValue(car, out var chosen) && Types.ContainsKey(chosen)) return chosen;
+            return CarTypes.Guess(game, car);
+        }
+
+        /// <summary>The type of the main reference car (the percentages are relative to it).</summary>
+        public string ReferenceType => string.IsNullOrEmpty(ReferenceCar) ? "GT" : TypeOf(ReferenceCar);
+
+        CarTypeSetup TypeSetup(string type) => Types.TryGetValue(type ?? "", out var t) ? t : Types.TryGetValue("GT", out var g) ? g : new CarTypeSetup { Name = type };
+
+        double Ratio(string type, TuneEffect e)
+        {
+            double a = TypeSetup(type).Factor.TryGetValue(e, out var x) ? x : 1, b = TypeSetup(ReferenceType).Factor.TryGetValue(e, out var y) ? y : 1;
+            return b > 0 ? a / b : a;
+        }
+
+        /// <summary>Targets for a car type: its own reference where measured, otherwise the main reference x the type's percentage.</summary>
+        public TargetTable TargetsFor(string type)
+        {
+            var own = TypeSetup(type);
+            var table = new TargetTable();
+            foreach (var kv in Targets.PerUnit)
+                table.PerUnit[kv.Key] = own.HasOwnReference && own.Measured.TryGetValue(kv.Key, out var m) && m > 0 ? m : kv.Value * Ratio(type, kv.Key);
+            return table;
+        }
+
+        /// <summary>
+        /// Strengths for an effect the tune cannot measure (Heave, Traction loss in AI laps): the type's own reference car,
+        /// otherwise the main reference car's strength x the type's percentage. Keys "Effect|Range".
+        /// </summary>
+        public Dictionary<string, double> PresetStrengths(string type, TuneEffect e)
+        {
+            string prefix = TuneEffects.SimHubName(e) + "|";
+            var own = TypeSetup(type);
+            var res = new Dictionary<string, double>();
+            if (own.HasOwnReference)
+                foreach (var kv in own.ReferenceStrengths.Where(k => k.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))) res[kv.Key] = kv.Value;
+            if (res.Count > 0) return res;
+            var refSet = TypeSetup(ReferenceType);
+            var src = refSet.ReferenceStrengths.Count > 0 ? refSet.ReferenceStrengths
+                    : !string.IsNullOrEmpty(ReferenceCar) && Cars.TryGetValue(ReferenceCar, out var rc) ? rc.IntensityByEffectName : new Dictionary<string, double>();
+            foreach (var kv in src.Where(k => k.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))) res[kv.Key] = kv.Value * Ratio(type, e);
+            return res;
+        }
+
+        /// <summary>A measured reference car becomes the reference of its type; the first one (or one of the main type) is also the main reference.</summary>
+        public void RegisterReference(string type, string car, Dictionary<TuneEffect, double> measured, Dictionary<string, double> strengths)
+        {
+            var t = TypeSetup(type);
+            t.ReferenceCar = car;
+            t.Measured = new Dictionary<TuneEffect, double>(measured);
+            t.ReferenceStrengths = new Dictionary<string, double>(strengths);
+            TypeByCar[car] = t.Name ?? type;
+            if (string.IsNullOrEmpty(ReferenceCar) || string.Equals(ReferenceCar, car, StringComparison.OrdinalIgnoreCase) || string.Equals(ReferenceType, type, StringComparison.OrdinalIgnoreCase))
+            {
+                ReferenceCar = car;
+                foreach (var kv in measured) Targets.PerUnit[kv.Key] = kv.Value;
+            }
+        }
+
+        /// <summary>New percentage for a type: its tuned cars follow (only where the type has no own measured target).</summary>
+        public void SetTypeFactor(string type, TuneEffect e, double factor)
+        {
+            if (!(factor > 0) || !Types.TryGetValue(type ?? "", out var t) || string.Equals(type, ReferenceType, StringComparison.OrdinalIgnoreCase)) return;
+            double old = t.Factor.TryGetValue(e, out var o) ? o : 1;
+            t.Factor[e] = factor;
+            if (t.HasOwnReference && (t.Measured.ContainsKey(e) || t.ReferenceStrengths.Keys.Any(k => k.StartsWith(TuneEffects.SimHubName(e) + "|")))) return;
+            string prefix = TuneEffects.SimHubName(e) + "|";
+            foreach (var c in Cars.Values.Where(c => string.Equals(TypeOf(c.Car), type, StringComparison.OrdinalIgnoreCase)))
+                foreach (var k in c.IntensityByEffectName.Keys.Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList())
+                    c.IntensityByEffectName[k] *= factor / old;
+        }
+
+        /// <summary>Upgrade from 1.4.x: the existing reference car becomes the reference of its (guessed) type.</summary>
+        public void MigrateTypes(string game = "")
+        {
+            if (string.IsNullOrEmpty(ReferenceCar) || Types.Values.Any(t => t.HasOwnReference)) return;
+            string type = TypeOf(ReferenceCar, game);
+            var measured = new Dictionary<TuneEffect, double>();
+            foreach (var e in new[] { TuneEffect.SurgeToPitch, TuneEffect.SwayToRoll, TuneEffect.Pitch, TuneEffect.Roll })
+                if (Targets.PerUnit.TryGetValue(e, out var v)) measured[e] = v;
+            var strengths = Cars.TryGetValue(ReferenceCar, out var c) ? c.IntensityByEffectName : new Dictionary<string, double>();
+            var ts = TypeSetup(type);
+            ts.ReferenceCar = ReferenceCar; ts.Measured = measured; ts.ReferenceStrengths = new Dictionary<string, double>(strengths);
+            TypeByCar[ReferenceCar] = ts.Name ?? type;
+        }
 
         /// <summary>Bind to a profile. A different profile starts clean (its strengths differ); returns true if it changed.</summary>
         public bool BindProfile(string name)
@@ -36,6 +127,7 @@ namespace SimSpares.AdaptiveMotion.Core
             BaseIntensities.Clear();
             ReferenceCar = null; Targets = TargetTable.Defaults();
             LastApplied.Clear(); LastAppliedCar = null;
+            Types = CarTypes.Defaults();   // references belong to a profile; the car -> type choices stay
             return true;
         }
 
@@ -98,6 +190,8 @@ namespace SimSpares.AdaptiveMotion.Core
                     c.IntensityByEffectName[kv.Key] = kv.Value;
                 else
                     BaseIntensities[kv.Key] = kv.Value;
+                foreach (var t in Types.Values.Where(t => string.Equals(t.ReferenceCar, LastAppliedCar, StringComparison.OrdinalIgnoreCase)))
+                    t.ReferenceStrengths[kv.Key] = kv.Value;
             }
             return changed;
         }
