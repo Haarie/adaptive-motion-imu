@@ -13,6 +13,7 @@ static partial class CoreTests
         StoreTests();
         Tune141Tests();
         Tune142Tests();
+        CarTypeTests();
     }
 
     // Fake SimHub Motion API: holds the six effects; each effect's seat response = base[e] * intensity/100 per unit input.
@@ -350,5 +351,58 @@ static partial class CoreTests
         // binding another profile clears it
         var e = mk(); e.MarkApplied("lotus", e.IntensitiesFor("lotus")); e.BindProfile("other");
         Check(e.LastAppliedCar == null && e.LastApplied.Count == 0, "BindProfile_ClearsLastApplied");
+    }
+
+    // ---- 1.5.0: car types (presets on top of the reference, or an own reference per type) ----------------------
+    static void CarTypeTests()
+    {
+        Check(CarTypes.Guess("AssettoCorsaRally", "Peugeot 306 II Maxi Kit") == "Rally" && CarTypes.Guess("CodemastersDirtRally2", "Volkswagen Golf GTI 16V") == "Rally"
+              && CarTypes.Guess("AssettoCorsa", "Lotus Evora GTC") == "GT" && CarTypes.Guess("AssettoCorsa", "Tatuus FA01") == "Formula"
+              && CarTypes.Guess("AssettoCorsa", "BMW M3 E30 Gr.A 92") == "Touring" && CarTypes.Guess("AssettoCorsa", "Some Car") == "GT", "CarTypes.Guess");
+
+        Func<CarSetupStore> mk = () =>
+        {
+            var st = new CarSetupStore { ProfileName = "p" };
+            st.Targets.PerUnit[TuneEffect.SurgeToPitch] = 1.4; st.Targets.PerUnit[TuneEffect.Roll] = 0.24;
+            st.Cars["lotus"] = new CarSetup { Car = "lotus", IntensityByEffectName = new Dictionary<string, double> { { "Heave|ScalingRange", 130 }, { "Rear Traction loss to roll|TractionLossRange", 72 }, { "Pitch|ScalingRange", 65 } } };
+            st.ReferenceCar = "lotus"; st.TypeByCar["lotus"] = "GT";
+            st.Types["GT"].ReferenceCar = "lotus"; st.Types["GT"].ReferenceStrengths = new Dictionary<string, double>(st.Cars["lotus"].IntensityByEffectName);
+            st.Types["GT"].Measured = new Dictionary<TuneEffect, double> { { TuneEffect.SurgeToPitch, 1.4 }, { TuneEffect.Roll, 0.24 } };
+            return st;
+        };
+
+        var a = mk();
+        var rally = a.TargetsFor("Rally"); var formula = a.TargetsFor("Formula");
+        Check(Near(rally.PerUnit[TuneEffect.SurgeToPitch], 1.4 * 0.9, 1e-9) && Near(formula.PerUnit[TuneEffect.Roll], 0.24 * 0.6, 1e-9)
+              && Near(a.TargetsFor("GT").PerUnit[TuneEffect.SurgeToPitch], 1.4, 1e-9), "TargetsFor_PresetType_ScalesReference");
+        var hv = a.PresetStrengths("Rally", TuneEffect.Heave); var tl = a.PresetStrengths("Drift", TuneEffect.TractionLossToRoll);
+        Check(Near(hv["Heave|ScalingRange"], 195, 1e-9) && Near(tl["Rear Traction loss to roll|TractionLossRange"], 72 * 1.6, 1e-9) && hv.Count == 1, "PresetStrengths_HandSetEffects_FromReferenceCar");
+
+        // own reference for Rally: its measured targets and strengths win over the preset
+        a.RegisterReference("Rally", "306", new Dictionary<TuneEffect, double> { { TuneEffect.SurgeToPitch, 1.1 } }, new Dictionary<string, double> { { "Heave|ScalingRange", 160 } });
+        Check(Near(a.TargetsFor("Rally").PerUnit[TuneEffect.SurgeToPitch], 1.1, 1e-9) && Near(a.TargetsFor("Rally").PerUnit[TuneEffect.Roll], 0.24 * 1.2, 1e-9)
+              && Near(a.PresetStrengths("Rally", TuneEffect.Heave)["Heave|ScalingRange"], 160, 1e-9) && a.ReferenceCar == "lotus", "RegisterReference_OwnTypeReferenceWins_GlobalStays");
+
+        // changing a type's percentage rescales the cars of that type only
+        var b = mk();
+        b.Cars["306"] = new CarSetup { Car = "306", IntensityByEffectName = new Dictionary<string, double> { { "Heave|ScalingRange", 195 } } }; b.TypeByCar["306"] = "Rally";
+        b.Cars["f3"] = new CarSetup { Car = "f3", IntensityByEffectName = new Dictionary<string, double> { { "Heave|ScalingRange", 104 } } }; b.TypeByCar["f3"] = "Formula";
+        b.SetTypeFactor("Rally", TuneEffect.Heave, 1.2);
+        Check(Near(b.Cars["306"].IntensityByEffectName["Heave|ScalingRange"], 156, 1e-9) && Near(b.Cars["f3"].IntensityByEffectName["Heave|ScalingRange"], 104, 1e-9)
+              && Near(b.Types["Rally"].Factor[TuneEffect.Heave], 1.2, 1e-9), "SetTypeFactor_RescalesThatTypeOnly");
+
+        // a hand edit on the reference car also updates its type's reference strengths
+        var c = mk(); c.MarkApplied("lotus", c.IntensitiesFor("lotus"));
+        c.AdoptManualChanges(new Dictionary<string, double> { { "Heave|ScalingRange", 110 }, { "Rear Traction loss to roll|TractionLossRange", 72 }, { "Pitch|ScalingRange", 65 } });
+        Check(Near(c.Types["GT"].ReferenceStrengths["Heave|ScalingRange"], 110, 1e-9) && Near(c.PresetStrengths("Rally", TuneEffect.Heave)["Heave|ScalingRange"], 165, 1e-9), "Adopt_ReferenceCar_UpdatesTypeReference");
+
+        // upgrade from 1.4.x: the existing reference becomes the reference of its guessed type
+        var d = new CarSetupStore { ProfileName = "p", ReferenceCar = "Lotus Evora GTC" };
+        d.Cars["Lotus Evora GTC"] = new CarSetup { Car = "Lotus Evora GTC", IntensityByEffectName = new Dictionary<string, double> { { "Heave|ScalingRange", 73 } } };
+        d.Targets.PerUnit[TuneEffect.SwayToRoll] = 1.51;
+        d.MigrateTypes("AssettoCorsa");
+        Check(d.TypeOf("Lotus Evora GTC", "AssettoCorsa") == "GT" && d.Types["GT"].ReferenceCar == "Lotus Evora GTC" && Near(d.Types["GT"].Measured[TuneEffect.SwayToRoll], 1.51, 1e-9)
+              && !d.Types["GT"].Measured.ContainsKey(TuneEffect.Heave) && Near(d.Types["GT"].ReferenceStrengths["Heave|ScalingRange"], 73, 1e-9), "MigrateTypes_ExistingReferenceBecomesGT");
+        Check(d.TypeOf("Tatuus FA01", "AssettoCorsa") == "Formula", "TypeOf_UnassignedCar_IsGuessed");
     }
 }

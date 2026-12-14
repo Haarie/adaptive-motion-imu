@@ -42,7 +42,8 @@ namespace SimSpares.AdaptiveMotion
             _tuneThread = new Thread(() => { foreach (var a in _tuneWork.GetConsumingEnumerable()) { try { a(); } catch (Exception e) { Note("Motion tune: " + e.Message); } } })
             { IsBackground = true, Name = "AdaptiveMotion tune" };
             _tuneThread.Start();
-            Settings.Tune.MigrateLastApplied();   // from 1.4.1: hand edits made since the last reference run are kept, not reverted
+            Settings.Tune.MigrateLastApplied();
+            Settings.Tune.MigrateTypes();         // from 1.4.x: the reference car becomes the reference of its type   // from 1.4.1: hand edits made since the last reference run are kept, not reverted
             if (Settings.TuneInProgress && Settings.TuneBackup != null) _tuneWork.Add(RecoverFromInterruptedTune);
             if (string.IsNullOrEmpty(Settings.Tune.ProfileName) && (Settings.Tune.Cars.Count > 0 || Settings.Tune.BaseIntensities.Count > 0))
             {
@@ -148,7 +149,8 @@ namespace SimSpares.AdaptiveMotion
             if (b.Count > 0) { why = string.Join("; ", b); return false; }
             if (!MotionApi.Reachable()) { why = "SimHub's Motion API does not answer (http://127.0.0.1:8888)"; return false; }
             double lag = PitchTracking.Valid ? PitchTracking.DelayMs / 1000.0 : 0.1;
-            var ts = new TuneSession(MotionApi, Settings.Tune.Targets, _carName, lag) { IncludeTractionLoss = Settings.TuneIncludeTractionLoss, MeasureOnly = reference };
+            string type = CarType;
+            var ts = new TuneSession(MotionApi, reference ? Settings.Tune.Targets : Settings.Tune.TargetsFor(type), _carName, lag) { IncludeTractionLoss = Settings.TuneIncludeTractionLoss, MeasureOnly = reference };
             _tune = ts;
             TuneScaleProposal = 1;
             _tuneWork.Add(() =>
@@ -160,7 +162,7 @@ namespace SimSpares.AdaptiveMotion
                 Settings.TuneInProgress = true; Settings.TuneBackup = ts.Backup;
                 if (Settings.Tune.BaseIntensities.Count == 0) Settings.Tune.BaseIntensities = CarSetupStore.FromSnapshot(ts.Backup);
                 SaveSettings();
-                LogEvent((reference ? "TUNE REFERENCE " : "TUNE START ") + _carName);
+                LogEvent((reference ? "TUNE REFERENCE " : "TUNE START ") + _carName + " (" + type + ")");
                 Note("Motion tune started for " + _carName + ": keep the car lapping in AI mode, nobody needs to sit in the rig");
             });
             why = null;
@@ -206,6 +208,7 @@ namespace SimSpares.AdaptiveMotion
             }
             if (_gameRunning && !string.IsNullOrEmpty(_carName) && _carName != _appliedCar && !Tuning)
             {
+                if (!Settings.Tune.TypeByCar.ContainsKey(_carName)) { string c0 = _carName, g0 = _gameName; _tuneWork.Add(() => { Settings.Tune.TypeByCar[c0] = CarTypes.Guess(g0, c0); SaveSettings(); }); }
                 _appliedCar = _carName;
                 if (Settings.Tune.Cars.Count > 0 && Settings.Tune.BaseIntensities.Count > 0)
                 {
@@ -249,23 +252,46 @@ namespace SimSpares.AdaptiveMotion
             string car = _carName;
             if (ts.MeasureOnly)
             {
-                int n = Settings.Tune.Targets.TakeFrom(ts.Results);
-                Settings.Tune.ReferenceCar = car;
+                string rtype = Settings.Tune.TypeOf(car, _gameName);
+                var measured = ts.Results.Where(r => r.SlopeBefore.HasValue && r.SlopeBefore.Value > 0).ToDictionary(r => r.Effect, r => r.SlopeBefore.Value);
+                int n = measured.Count;
+                Settings.Tune.RegisterReference(rtype, car, measured, CarSetupStore.FromSnapshot(now));
                 bool others = Settings.Tune.Cars.Keys.Any(k => !string.Equals(k, car, StringComparison.OrdinalIgnoreCase));
                 Settings.Tune.Cars[car] = new CarSetup { Car = car, Track = _trackName, When = DateTime.Now, IntensityByEffectName = CarSetupStore.FromSnapshot(now), PeakDemand = ts.PeakDemand };
                 Settings.TuneInProgress = false; Settings.TuneBackup = null; _appliedCar = car;
                 Settings.Tune.MarkApplied(car, CarSetupStore.FromSnapshot(now));
                 SaveSettings();
                 LogEvent("TUNE REFERENCE DONE " + car);
-                Note("Reference car " + car + " measured: " + n + " effect targets taken over, nothing changed in SimHub" + (others ? ". Re-tune the other cars to match it." : "."));
+                Note("Reference car " + car + " (" + rtype + ") measured: " + n + " effect targets taken over, nothing changed in SimHub" + (others ? ". Re-tune the other " + rtype + " cars to match it." : "."));
                 return;
             }
-            Settings.Tune.Cars[car] = new CarSetup { Car = car, Track = _trackName, When = DateTime.Now, IntensityByEffectName = CarSetupStore.FromSnapshot(now), PeakDemand = ts.PeakDemand };
+            var strengths = CarSetupStore.FromSnapshot(now);
+            string ctype = Settings.Tune.TypeOf(car, _gameName);
+            // effects the tune left alone (Heave; Traction loss in AI laps) get the type's preset (or its own reference's) strength
+            var handSet = new List<string>();
+            if (!string.IsNullOrEmpty(Settings.Tune.ReferenceCar) && !string.Equals(car, Settings.Tune.ReferenceCar, StringComparison.OrdinalIgnoreCase))
+                foreach (var r in ts.Results.Where(r => !r.IntensityAfter.HasValue && (r.Effect == TuneEffect.Heave || r.Effect == TuneEffect.TractionLossToRoll)))
+                {
+                    var eff = now.Find(TuneEffects.SimHubName(r.Effect));
+                    if (eff == null) continue;
+                    foreach (var kv in Settings.Tune.PresetStrengths(ctype, r.Effect))
+                    {
+                        string rid = kv.Key.Substring(kv.Key.IndexOf('|') + 1);
+                        var rg = eff.Ranges.FirstOrDefault(x => x.Id == rid);
+                        if (rg == null) continue;
+                        double v = Math.Max(rg.MinPct, Math.Min(rg.MaxPct, kv.Value));
+                        MotionApi.SetIntensity(eff.EffectId, rid, v);
+                        strengths[kv.Key] = v;
+                        handSet.Add(TuneEffects.SimHubName(r.Effect) + " " + v.ToString("F0") + " %");
+                    }
+                }
+            Settings.Tune.Cars[car] = new CarSetup { Car = car, Track = _trackName, When = DateTime.Now, IntensityByEffectName = strengths, PeakDemand = ts.PeakDemand };
             Settings.TuneInProgress = false; Settings.TuneBackup = null;
             _appliedCar = car;
-            Settings.Tune.MarkApplied(car, CarSetupStore.FromSnapshot(now));
+            Settings.Tune.MarkApplied(car, strengths);
             SaveSettings();
-            LogEvent("TUNE DONE " + car);
+            LogEvent("TUNE DONE " + car + " (" + ctype + ")");
+            if (handSet.Count > 0) Note(ctype + " preset applied to " + car + ": " + string.Join(", ", handSet));
             Note("Motion tune done for " + car + ": " + string.Join(", ", ts.Results.Select(r => TuneEffects.SimHubName(r.Effect) + " " +
                 (r.IntensityAfter.HasValue ? r.IntensityBefore.GetValueOrDefault().ToString("F0") + "→" + r.IntensityAfter.Value.ToString("F0") + " %" : (r.Note ?? "kept")))));
             double f = TuneMath.ScaleFactorFor(ts.PeakDemand);
@@ -297,6 +323,27 @@ namespace SimSpares.AdaptiveMotion
         }
 
         public string CarName => _carName ?? "";
+        /// <summary>Type of the loaded car (chosen on the Tune tab, else guessed).</summary>
+        public string CarType => Settings.Tune.TypeOf(_carName, _gameName);
+
+        /// <summary>UI: the loaded car's type.</summary>
+        public void SetCarType(string type)
+        {
+            string car = _carName;
+            if (string.IsNullOrEmpty(car) || !Settings.Tune.Types.ContainsKey(type)) return;
+            Settings.Tune.TypeByCar[car] = type;
+            SaveSettings();
+            if (Settings.Tune.Cars.ContainsKey(car)) Note(car + " is now " + type + ": press START TUNE to tune it to the " + type + " targets");
+        }
+
+        /// <summary>UI: a type's percentage changed; its tuned cars follow, the loaded car right away.</summary>
+        public void SetTypeFactor(string type, TuneEffect e, double factor)
+        {
+            Settings.Tune.SetTypeFactor(type, e, factor);
+            SaveSettings();
+            string car = _carName;
+            if (!string.IsNullOrEmpty(car) && Settings.Tune.Cars.ContainsKey(car) && !Tuning) _tuneWork.Add(() => ApplyCar(car));
+        }
         public string TrackName => _trackName ?? "";
         public bool GameRunning => _gameRunning;
 
