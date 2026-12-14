@@ -42,6 +42,7 @@ namespace SimSpares.AdaptiveMotion
             _tuneThread = new Thread(() => { foreach (var a in _tuneWork.GetConsumingEnumerable()) { try { a(); } catch (Exception e) { Note("Motion tune: " + e.Message); } } })
             { IsBackground = true, Name = "AdaptiveMotion tune" };
             _tuneThread.Start();
+            Settings.Tune.MigrateLastApplied();   // from 1.4.1: hand edits made since the last reference run are kept, not reverted
             if (Settings.TuneInProgress && Settings.TuneBackup != null) _tuneWork.Add(RecoverFromInterruptedTune);
             if (string.IsNullOrEmpty(Settings.Tune.ProfileName) && (Settings.Tune.Cars.Count > 0 || Settings.Tune.BaseIntensities.Count > 0))
             {
@@ -71,7 +72,23 @@ namespace SimSpares.AdaptiveMotion
 
         private void ReadActiveProfile()
         {
-            try { _activeProfile = MotionApi.Read().Name; } catch { _activeProfile = null; }
+            ProfileSnapshot snap;
+            try { snap = MotionApi.Read(); _activeProfile = snap.Name; } catch { _activeProfile = null; return; }
+            if (TuneProfileActive && !Tuning) AdoptHandEdits(snap);
+        }
+
+        /// <summary>Worker thread: strengths you changed by hand in SimHub are kept for the car, never put back.</summary>
+        private void AdoptHandEdits(ProfileSnapshot snap)
+        {
+            string car = Settings.Tune.LastAppliedCar;
+            var changed = Settings.Tune.AdoptManualChanges(CarSetupStore.FromSnapshot(snap));
+            if (changed.Count == 0) return;
+            SaveSettings();
+            bool tuned = car != null && Settings.Tune.Cars.ContainsKey(car);
+            Note("Kept your SimHub changes (" + string.Join(", ", changed.Select(k => k.Replace("|", " · "))) + ") for " +
+                 (tuned ? car : "untuned cars") +
+                 (tuned && string.Equals(car, Settings.Tune.ReferenceCar, StringComparison.OrdinalIgnoreCase) ? "; it is the reference car: press MEASURE REFERENCE CAR to update the targets" : ""));
+            LogEvent("TUNE ADOPT " + (car ?? "") + " " + string.Join(";", changed));
         }
 
         /// <summary>UI: tune and apply only in SimHub's currently active profile (a clone of your normal one).</summary>
@@ -84,6 +101,7 @@ namespace SimSpares.AdaptiveMotion
                 bool changed = Settings.Tune.BindProfile(snap.Name);
                 Settings.Tune.BaseIntensities = CarSetupStore.FromSnapshot(snap);
                 _appliedCar = null;
+                if (!string.IsNullOrEmpty(_carName)) Settings.Tune.MarkApplied(_carName, Settings.Tune.BaseIntensities);
                 SaveSettings();
                 Note("Motion tune works in SimHub profile \"" + snap.Name + "\"" + (changed ? " (tuned cars of the previous profile removed)" : ""));
             });
@@ -236,6 +254,7 @@ namespace SimSpares.AdaptiveMotion
                 bool others = Settings.Tune.Cars.Keys.Any(k => !string.Equals(k, car, StringComparison.OrdinalIgnoreCase));
                 Settings.Tune.Cars[car] = new CarSetup { Car = car, Track = _trackName, When = DateTime.Now, IntensityByEffectName = CarSetupStore.FromSnapshot(now), PeakDemand = ts.PeakDemand };
                 Settings.TuneInProgress = false; Settings.TuneBackup = null; _appliedCar = car;
+                Settings.Tune.MarkApplied(car, CarSetupStore.FromSnapshot(now));
                 SaveSettings();
                 LogEvent("TUNE REFERENCE DONE " + car);
                 Note("Reference car " + car + " measured: " + n + " effect targets taken over, nothing changed in SimHub" + (others ? ". Re-tune the other cars to match it." : "."));
@@ -244,6 +263,7 @@ namespace SimSpares.AdaptiveMotion
             Settings.Tune.Cars[car] = new CarSetup { Car = car, Track = _trackName, When = DateTime.Now, IntensityByEffectName = CarSetupStore.FromSnapshot(now), PeakDemand = ts.PeakDemand };
             Settings.TuneInProgress = false; Settings.TuneBackup = null;
             _appliedCar = car;
+            Settings.Tune.MarkApplied(car, CarSetupStore.FromSnapshot(now));
             SaveSettings();
             LogEvent("TUNE DONE " + car);
             Note("Motion tune done for " + car + ": " + string.Join(", ", ts.Results.Select(r => TuneEffects.SimHubName(r.Effect) + " " +
@@ -263,12 +283,16 @@ namespace SimSpares.AdaptiveMotion
             var snap = MotionApi.Read();
             _activeProfile = snap.Name;
             if (!string.Equals(snap.Name, Settings.Tune.ProfileName, StringComparison.Ordinal)) return;   // never touch another profile
+            AdoptHandEdits(snap);   // edits made for the previous car are kept before anything is applied
             var want = Settings.Tune.IntensitiesFor(car);
+            var after = CarSetupStore.FromSnapshot(snap);
             int n = 0;
             foreach (var e in snap.Effects)
                 foreach (var r in e.Ranges)
                     if (want.TryGetValue(CarSetupStore.Key(e.Name, r.Id), out double pct) && Math.Abs(pct - r.Pct) > 0.05)
-                    { MotionApi.SetIntensity(e.EffectId, r.Id, pct); n++; }
+                    { MotionApi.SetIntensity(e.EffectId, r.Id, pct); after[CarSetupStore.Key(e.Name, r.Id)] = pct; n++; }
+            Settings.Tune.MarkApplied(car, after);
+            SaveSettings();
             if (n > 0) Note((Settings.Tune.Cars.ContainsKey(car) ? "Tuned motion strengths applied for " : "Profile motion strengths restored for untuned car ") + car);
         }
 
