@@ -12,6 +12,7 @@ static partial class CoreTests
         SessionTests();
         StoreTests();
         Tune141Tests();
+        Tune142Tests();
     }
 
     // Fake SimHub Motion API: holds the six effects; each effect's seat response = base[e] * intensity/100 per unit input.
@@ -315,5 +316,39 @@ static partial class CoreTests
             st.Cars["e30"] = new CarSetup { Car = "e30" };
             Check(!st.BindProfile("200 mm - autotune") && st.Cars.Count == 1, "BindProfile_SameProfile_KeepsCars");
         }
+    }
+
+    // ---- 1.4.2: hand edits in SimHub are adopted, never reverted ---------------------------------------------
+    static void Tune142Tests()
+    {
+        Func<CarSetupStore> mk = () =>
+        {
+            var st = new CarSetupStore { ProfileName = "p" };
+            st.Cars["lotus"] = new CarSetup { Car = "lotus", IntensityByEffectName = new Dictionary<string, double> { { "Surge to pitch|Pos", 51 }, { "Heave|ScalingRange", 73 } } };
+            st.BaseIntensities = new Dictionary<string, double> { { "Surge to pitch|Pos", 40 }, { "Heave|ScalingRange", 80 } };
+            return st;
+        };
+
+        var a = mk(); a.MarkApplied("lotus", a.IntensitiesFor("lotus"));
+        var ch = a.AdoptManualChanges(new Dictionary<string, double> { { "Surge to pitch|Pos", 42 }, { "Heave|ScalingRange", 180 } });
+        Check(ch.Count == 2 && Near(a.Cars["lotus"].IntensityByEffectName["Surge to pitch|Pos"], 42, 1e-9) && Near(a.IntensitiesFor("lotus")["Heave|ScalingRange"], 180, 1e-9)
+              && Near(a.BaseIntensities["Heave|ScalingRange"], 80, 1e-9), "Adopt_TunedCar_StoresHandEdit");
+        Check(a.AdoptManualChanges(new Dictionary<string, double> { { "Surge to pitch|Pos", 42.2 }, { "Heave|ScalingRange", 180 } }).Count == 0, "Adopt_SameValues_NothingNew (0.5 % tolerance)");
+
+        var b = mk(); b.MarkApplied("e30", b.IntensitiesFor("e30"));   // untuned car -> base values were applied
+        b.AdoptManualChanges(new Dictionary<string, double> { { "Surge to pitch|Pos", 35 }, { "Heave|ScalingRange", 80 } });
+        Check(Near(b.BaseIntensities["Surge to pitch|Pos"], 35, 1e-9) && Near(b.Cars["lotus"].IntensityByEffectName["Surge to pitch|Pos"], 51, 1e-9), "Adopt_UntunedCar_UpdatesBaseOnly");
+
+        var c = mk();
+        Check(c.AdoptManualChanges(new Dictionary<string, double> { { "Surge to pitch|Pos", 1 } }).Count == 0, "Adopt_NothingAppliedYet_DoesNothing");
+
+        // upgrade from 1.4.1: the reference car's stored values count as last applied, so today's SimHub values are adopted
+        var d = mk(); d.ReferenceCar = "lotus"; d.MigrateLastApplied();
+        d.AdoptManualChanges(new Dictionary<string, double> { { "Surge to pitch|Pos", 42 }, { "Heave|ScalingRange", 73 } });
+        Check(Near(d.Cars["lotus"].IntensityByEffectName["Surge to pitch|Pos"], 42, 1e-9), "MigrateLastApplied_FromReferenceCar");
+
+        // binding another profile clears it
+        var e = mk(); e.MarkApplied("lotus", e.IntensitiesFor("lotus")); e.BindProfile("other");
+        Check(e.LastAppliedCar == null && e.LastApplied.Count == 0, "BindProfile_ClearsLastApplied");
     }
 }

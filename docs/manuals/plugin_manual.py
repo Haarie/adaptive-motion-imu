@@ -342,7 +342,9 @@ body += [PageBreak(), H1("12  Motion auto-tune"),
            "in isolation and changes nothing; the measured response becomes the target for all cars.",
            "Load another car (AI mode) and press <b>START TUNE</b>. Per effect: isolate, measure two laps, set the strength, confirm one lap "
            "(one correction if more than 5 % off). Then one check lap with all effects on.",
-           "The result is stored per car and applied when you load that car, as long as the auto-tune profile is active."]),
+           "The result is stored per car and applied when you load that car, as long as the auto-tune profile is active.",
+           "Changing a strength by hand in SimHub is fine: the plugin sees it within 5 seconds and keeps it for the loaded car "
+           "(or for untuned cars). For the reference car, press MEASURE REFERENCE CAR afterwards so the targets follow."]),
     H2("Limits the tune keeps to"),
     table([["Rule", "Why"],
            ["Never past the effect's Travel limit: the input where the limit is reached stays above the car's normal inputs / 0.85", "Past it the motion is flat; every corner feels the same (1.4.0)"],
@@ -394,6 +396,6 @@ body += [PageBreak(), H1("13  Troubleshooting"),
 ]
 
 doc = ManualDoc(OUT, "Adaptive Motion IMU\nSimHub Plugin", "Setup, verification, closed loop, nullCAT",
-                "Plugin manual v2.2 · plugin 1.4.1 · firmware 1.3.1 · November 2026", "Sim racing motion · closed loop")
+                "Plugin manual v2.3 · plugin 1.4.2 · firmware 1.3.1 · November 2026", "Sim racing motion · closed loop")
 doc.build(story + start(body))
 print("wrote", OUT)

@@ -23,6 +23,9 @@ namespace SimSpares.AdaptiveMotion.Core
         public string ProfileName;
         /// <summary>The car whose measured response is the target for all cars (empty = the default targets).</summary>
         public string ReferenceCar;
+        /// <summary>The strengths the plugin last put in (or found in) SimHub, and for which car: a later difference is a hand edit.</summary>
+        public Dictionary<string, double> LastApplied = new Dictionary<string, double>();
+        public string LastAppliedCar;
 
         /// <summary>Bind to a profile. A different profile starts clean (its strengths differ); returns true if it changed.</summary>
         public bool BindProfile(string name)
@@ -32,6 +35,7 @@ namespace SimSpares.AdaptiveMotion.Core
             Cars.Clear();
             BaseIntensities.Clear();
             ReferenceCar = null; Targets = TargetTable.Defaults();
+            LastApplied.Clear(); LastAppliedCar = null;
             return true;
         }
 
@@ -67,6 +71,42 @@ namespace SimSpares.AdaptiveMotion.Core
             foreach (var c in Cars.Values)
                 foreach (var k in c.IntensityByEffectName.Keys.Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList())
                     c.IntensityByEffectName[k] *= value / old;
+        }
+
+        /// <summary>Remember what SimHub holds for this car now.</summary>
+        public void MarkApplied(string car, Dictionary<string, double> values)
+        {
+            LastAppliedCar = car;
+            LastApplied = new Dictionary<string, double>(values);
+        }
+
+        /// <summary>
+        /// SimHub values that differ from what was last applied are hand edits: store them for that car (tuned) or as the
+        /// profile's base (untuned) instead of reverting them. Returns the keys that changed.
+        /// </summary>
+        public List<string> AdoptManualChanges(Dictionary<string, double> current)
+        {
+            var changed = new List<string>();
+            if (string.IsNullOrEmpty(LastAppliedCar) || LastApplied.Count == 0) return changed;
+            foreach (var kv in current)
+            {
+                if (!LastApplied.TryGetValue(kv.Key, out double was)) continue;
+                if (Math.Abs(kv.Value - was) <= 0.5) continue;
+                changed.Add(kv.Key);
+                LastApplied[kv.Key] = kv.Value;
+                if (Cars.TryGetValue(LastAppliedCar, out var c) && c.IntensityByEffectName != null && c.IntensityByEffectName.Count > 0)
+                    c.IntensityByEffectName[kv.Key] = kv.Value;
+                else
+                    BaseIntensities[kv.Key] = kv.Value;
+            }
+            return changed;
+        }
+
+        /// <summary>Upgrade from 1.4.1 (nothing recorded yet): the reference car's stored values count as last applied.</summary>
+        public void MigrateLastApplied()
+        {
+            if (LastApplied.Count > 0 || string.IsNullOrEmpty(ReferenceCar) || !Cars.TryGetValue(ReferenceCar, out var c)) return;
+            MarkApplied(ReferenceCar, c.IntensityByEffectName);
         }
 
         public static Dictionary<string, double> FromSnapshot(ProfileSnapshot snap)
