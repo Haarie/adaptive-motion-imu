@@ -74,7 +74,7 @@ namespace SimSpares.AdaptiveMotion
         }
 
         // ---- controls refreshed every tick ---------------------------------------------------------------------------
-        private TextBlock _tProfileName, _tActiveProfile, _tCarName, _tCarSub, _tStatus, _tBlockers, _tScaleText, _tRefText;
+        private TextBlock _tProfileName, _tActiveProfile, _tCarName, _tCarSub, _tStatus, _tBlockers, _tScaleText, _tRefText, _tSideText;
         private Border _tProfilePill, _tCarPill;
         private ComboBox _tType;
         private bool _tTypeSync;
@@ -194,6 +194,7 @@ namespace SimSpares.AdaptiveMotion
             }
             TCell(rg, TLabel("per g or per °, measured on the reference car", TMuted, 11), 0, c);
             tt.Children.Add(new Border { Child = rg, Padding = new Thickness(6, 2, 6, 2), Background = TRowAlt, Margin = new Thickness(-6, 0, -6, 6) });
+            _tSideText = TLabel("", TMuted, 11); _tSideText.Margin = new Thickness(0, 0, 0, 8); tt.Children.Add(_tSideText);
 
             tt.Children.Add(TLabel("Car types: percentage of the reference per effect", TMuted, 11, true));
             foreach (var type in CarTypes.All)
@@ -368,6 +369,13 @@ namespace SimSpares.AdaptiveMotion
                 ? "No reference car yet: set up one car by hand and press MEASURE REFERENCE CAR. Until then default targets are used."
                 : "Reference car: " + s.Tune.ReferenceCar + " (" + s.Tune.ReferenceType + "). Its measured response is the target; the other types use their percentage of it.";
             if (_tRefText.Text != rtt) _tRefText.Text = rtt;
+            var tg = s.Tune.Targets;
+            string stt = tg.HasSides(TuneEffect.SurgeToPitch)
+                ? "Surge to pitch is tuned per side: acceleration " + Math.Round(tg.Target(TuneEffect.SurgeToPitch, -1), 3).ToString(CultureInfo.InvariantCulture)
+                  + ", braking " + Math.Round(tg.Target(TuneEffect.SurgeToPitch, 1), 3).ToString(CultureInfo.InvariantCulture)
+                  + " °/g. The Surge box shows their average; changing it scales both."
+                : "Surge to pitch uses one target for acceleration and braking. Measure the reference car again to get a target per side.";
+            if (_tSideText.Text != stt) _tSideText.Text = stt;
             foreach (var kv in _tTargetBoxes)
             {
                 if (kv.Value.IsKeyboardFocusWithin) continue;

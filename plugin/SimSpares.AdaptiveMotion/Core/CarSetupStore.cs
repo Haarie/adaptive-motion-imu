@@ -54,6 +54,13 @@ namespace SimSpares.AdaptiveMotion.Core
             var table = new TargetTable();
             foreach (var kv in Targets.PerUnit)
                 table.PerUnit[kv.Key] = own.HasOwnReference && own.Measured.TryGetValue(kv.Key, out var m) && m > 0 ? m : kv.Value * Ratio(type, kv.Key);
+            foreach (var kv in Targets.SideTargets)
+            {
+                var eff = (TuneEffect)Enum.Parse(typeof(TuneEffect), kv.Key.Split('|')[0]);
+                table.SideTargets[kv.Key] = kv.Value * Ratio(type, eff);
+            }
+            if (own.HasOwnReference && own.MeasuredSides != null)
+                foreach (var kv in own.MeasuredSides) table.SideTargets[kv.Key] = kv.Value;
             return table;
         }
 
@@ -77,9 +84,10 @@ namespace SimSpares.AdaptiveMotion.Core
         }
 
         /// <summary>A measured reference car becomes the reference of its type; the first one (or one of the main type) is also the main reference.</summary>
-        public void RegisterReference(string type, string car, Dictionary<TuneEffect, double> measured, Dictionary<string, double> strengths)
+        public void RegisterReference(string type, string car, Dictionary<TuneEffect, double> measured, Dictionary<string, double> strengths, Dictionary<string, double> sides = null)
         {
             var t = TypeSetup(type);
+            t.MeasuredSides = sides != null ? new Dictionary<string, double>(sides) : new Dictionary<string, double>();
             t.ReferenceCar = car;
             t.Measured = new Dictionary<TuneEffect, double>(measured);
             t.ReferenceStrengths = new Dictionary<string, double>(strengths);
@@ -87,7 +95,13 @@ namespace SimSpares.AdaptiveMotion.Core
             if (string.IsNullOrEmpty(ReferenceCar) || string.Equals(ReferenceCar, car, StringComparison.OrdinalIgnoreCase) || string.Equals(ReferenceType, type, StringComparison.OrdinalIgnoreCase))
             {
                 ReferenceCar = car;
-                foreach (var kv in measured) Targets.PerUnit[kv.Key] = kv.Value;
+                foreach (var kv in measured)
+                {
+                    Targets.PerUnit[kv.Key] = kv.Value;
+                    Targets.SideTargets.Remove(TargetTable.SideKey(kv.Key, -1));   // a fresh measurement replaces old side targets
+                    Targets.SideTargets.Remove(TargetTable.SideKey(kv.Key, 1));
+                }
+                if (sides != null) foreach (var kv in sides) Targets.SideTargets[kv.Key] = kv.Value;
             }
         }
 
@@ -159,6 +173,11 @@ namespace SimSpares.AdaptiveMotion.Core
             double old = Targets.PerUnit.TryGetValue(e, out var o) ? o : double.NaN;
             Targets.PerUnit[e] = value;
             if (!(old > 0)) return;
+            foreach (int sgn in new[] { -1, 1 })
+            {
+                string sk = TargetTable.SideKey(e, sgn);
+                if (Targets.SideTargets.ContainsKey(sk)) Targets.SideTargets[sk] *= value / old;
+            }
             string prefix = TuneEffects.SimHubName(e) + "|";
             foreach (var c in Cars.Values)
                 foreach (var k in c.IntensityByEffectName.Keys.Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList())

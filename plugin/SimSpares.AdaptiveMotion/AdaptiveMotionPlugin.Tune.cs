@@ -256,7 +256,11 @@ namespace SimSpares.AdaptiveMotion
                 string rtype = Settings.Tune.TypeOf(car, _gameName);
                 var measured = ts.Results.Where(r => r.SlopeBefore.HasValue && r.SlopeBefore.Value > 0).ToDictionary(r => r.Effect, r => r.SlopeBefore.Value);
                 int n = measured.Count;
-                Settings.Tune.RegisterReference(rtype, car, measured, CarSetupStore.FromSnapshot(now));
+                var sides = new Dictionary<string, double>();
+                foreach (var r in ts.Results)
+                    if (r.SideBefore != null)
+                        foreach (var kv in r.SideBefore) if (kv.Value > 0) sides[TargetTable.SideKey(r.Effect, kv.Key)] = kv.Value;
+                Settings.Tune.RegisterReference(rtype, car, measured, CarSetupStore.FromSnapshot(now), sides);
                 bool others = Settings.Tune.Cars.Keys.Any(k => !string.Equals(k, car, StringComparison.OrdinalIgnoreCase));
                 Settings.Tune.Cars[car] = new CarSetup { Car = car, Track = _trackName, When = DateTime.Now, IntensityByEffectName = CarSetupStore.FromSnapshot(now), PeakDemand = ts.PeakDemand };
                 Settings.TuneInProgress = false; Settings.TuneBackup = null; _appliedCar = car;

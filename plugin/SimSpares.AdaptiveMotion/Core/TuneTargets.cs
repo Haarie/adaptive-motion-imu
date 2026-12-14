@@ -58,14 +58,40 @@ namespace SimSpares.AdaptiveMotion.Core
             }
         };
 
-        public void Scale(double f) { foreach (var k in PerUnit.Keys.ToList()) PerUnit[k] *= f; }
+        /// <summary>Per input side for effects with separate ranges (Surge: -1 = acceleration, +1 = braking). Key "Effect|sign".</summary>
+        public Dictionary<string, double> SideTargets = new Dictionary<string, double>();
+
+        public static string SideKey(TuneEffect e, int sign) => e + "|" + (sign < 0 ? "-1" : "1");
+
+        /// <summary>Target for one side; falls back to the effect's single target.</summary>
+        public double Target(TuneEffect e, int sign)
+        {
+            if (sign != 0 && SideTargets != null && SideTargets.TryGetValue(SideKey(e, sign), out var v) && v > 0) return v;
+            return PerUnit.TryGetValue(e, out var p) ? p : double.NaN;
+        }
+
+        public bool HasSides(TuneEffect e) => SideTargets != null && SideTargets.ContainsKey(SideKey(e, -1)) && SideTargets.ContainsKey(SideKey(e, 1));
+
+        public void Scale(double f)
+        {
+            foreach (var k in PerUnit.Keys.ToList()) PerUnit[k] *= f;
+            foreach (var k in SideTargets.Keys.ToList()) SideTargets[k] *= f;
+        }
 
         /// <summary>Reference car: its measured response per effect becomes the target; effects not measured keep theirs. Returns how many were taken.</summary>
         public int TakeFrom(IEnumerable<EffectResult> results)
         {
             int n = 0;
             foreach (var r in results)
-                if (r.SlopeBefore.HasValue && r.SlopeBefore.Value > 0) { PerUnit[r.Effect] = r.SlopeBefore.Value; n++; }
+            {
+                if (r.SideBefore != null && r.SideBefore.Count > 0)
+                {
+                    foreach (var kv in r.SideBefore) SideTargets[SideKey(r.Effect, kv.Key)] = kv.Value;
+                    PerUnit[r.Effect] = r.SideBefore.Values.Average();
+                    n++;
+                }
+                else if (r.SlopeBefore.HasValue && r.SlopeBefore.Value > 0) { PerUnit[r.Effect] = r.SlopeBefore.Value; n++; }
+            }
             return n;
         }
     }
