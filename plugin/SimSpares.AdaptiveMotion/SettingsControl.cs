@@ -30,7 +30,7 @@ namespace SimSpares.AdaptiveMotion
             var root = new StackPanel { Margin = new Thickness(12) };
 
             // ---------------- Live --------------------------------------------------------------
-            root.Children.Add(Header("Live"));
+            root.Children.Add(Header("Live data"));
             root.Children.Add(_live);
             root.Children.Add(_msg);
 
@@ -152,21 +152,23 @@ namespace SimSpares.AdaptiveMotion
             root.Children.Add(Row("One SimHub gain step (%)", Num(s.SimHubGainStepPct, v => s.SimHubGainStepPct = v)));
             root.Children.Add(Row("Max steps down", IntBox(s.SimHubMaxSteps, v => s.SimHubMaxSteps = v)));
 
+            root.Children.Add(Header("Save"));
             root.Children.Add(Buttons(
                 Btn("Save & apply", () => { _p.SaveSettings(); _p.ApplySettings(); _p.Note("Settings saved"); }),
                 Btn("Reset trip", () => _p.Controller.ResetTrip()),
                 Btn("Reset gains", () => _p.Controller.ResetGains())));
 
             // Tab 1: live visualizer (+ pop-out); Tab 2: the settings page above
-            var liveGrid = new DockPanel { Margin = new Thickness(8) };
+            var liveGrid = new DockPanel { Margin = new Thickness(10) };
             var liveBar = Buttons(
                 Btn("Pop out window", () => VisualizerWindow.ShowFor(_p)),
                 Btn("Capture level here (rig active at its centre (not parked))", () => _p.StartLevelCapture()),
                 Btn("Reset trip", () => _p.Controller.ResetTrip()),
                 Btn("Toggle adaptive", () => { s.AdaptiveEnabled = !s.AdaptiveEnabled; _p.Note("Adaptive " + (s.AdaptiveEnabled ? "ON" : "OFF")); }),
                 _logBtnLive = Btn("Start log", ToggleLog));
-            DockPanel.SetDock(liveBar, Dock.Top);
-            liveGrid.Children.Add(liveBar);
+            var liveCard = TCardBox("LIVE VIEW", liveBar);
+            DockPanel.SetDock(liveCard, Dock.Top);
+            liveGrid.Children.Add(liveCard);
             liveGrid.Children.Add(new MotionVisualizer(_p));
 
             var tabs = _tabs = new TabControl();
@@ -178,7 +180,7 @@ namespace SimSpares.AdaptiveMotion
             tabs.Items.Add(setupTab);
             tabs.Items.Add(_verifyTab);
             tabs.Items.Add(new TabItem { Header = "Tune", Content = BuildTuneTab() });
-            tabs.Items.Add(new TabItem { Header = "Advanced", Content = new ScrollViewer { Content = root, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
+            tabs.Items.Add(new TabItem { Header = "Advanced", Content = new ScrollViewer { Content = Cardify(root), VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
             tabs.Items.Add(new TabItem { Header = "Update", Content = BuildUpdateTab() });
             tabs.SelectedItem = firstRun ? setupTab : liveTab;
             Content = tabs;
@@ -306,7 +308,7 @@ namespace SimSpares.AdaptiveMotion
             r.Children.Add(Row("GitHub repository (owner/name)", repo));
             r.Children.Add(Row("Check for updates when SimHub starts", Check(s.UpdateCheckOnStart, v => { s.UpdateCheckOnStart = v; _p.SaveSettings(); })));
             r.Children.Add(Row("Beta channel (test versions)", Check(s.UpdateIncludePrerelease, v => { s.UpdateIncludePrerelease = v; _p.SaveSettings(); })));
-            return new ScrollViewer { Content = r, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            return new ScrollViewer { Content = Cardify(r), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         }
 
         private void RefreshUpdateTab()
@@ -341,14 +343,36 @@ namespace SimSpares.AdaptiveMotion
 
         // ---------------- tiny UI helpers -----------------------------------------------------
         private static TextBlock Mono() => new TextBlock { FontFamily = new System.Windows.Media.FontFamily("Consolas"), FontSize = 12 };
-        private static TextBlock Header(string t) => new TextBlock { Text = t, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 4) };
+        /// <summary>Section title; Cardify() turns each one and the rows after it into a card (Tune tab style).</summary>
+        private static TextBlock Header(string t) => new TextBlock { Text = t, FontSize = 15, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 14, 0, 4), Tag = "ss-section" };
+
+        /// <summary>Flat panel of Header + rows → one card per section, in the Tune tab style.</summary>
+        private static StackPanel Cardify(StackPanel flat)
+        {
+            var outp = new StackPanel { Margin = new Thickness(10) };
+            var items = flat.Children.Cast<UIElement>().ToList();
+            flat.Children.Clear();
+            StackPanel body = null;
+            foreach (var e in items)
+            {
+                var tb = e as TextBlock;
+                if (tb != null && Equals(tb.Tag, "ss-section"))
+                {
+                    body = new StackPanel();
+                    outp.Children.Add(TCardBox(tb.Text.ToUpperInvariant(), body));
+                    continue;
+                }
+                if (body == null) outp.Children.Add(e); else body.Children.Add(e);
+            }
+            return outp;
+        }
 
         private static FrameworkElement Row(string label, FrameworkElement editor)
         {
             var g = new Grid { Margin = new Thickness(0, 2, 0, 2) };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(300) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var l = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center };
+            var l = new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, Foreground = TMuted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 12, 0) };
             Grid.SetColumn(editor, 1);
             g.Children.Add(l); g.Children.Add(editor);
             return g;

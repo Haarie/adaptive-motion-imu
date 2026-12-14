@@ -38,14 +38,11 @@ namespace SimSpares.AdaptiveMotion
         private FrameworkElement BuildSetupTab()
         {
             var s = _p.Settings;
-            var root = new StackPanel { Margin = new Thickness(12) };
-            root.Children.Add(new TextBlock
-            {
-                Text = "Work through the steps from top to bottom. Every step shows a green tick when it is done. " +
-                       "Closed loop stays locked until the verification test (step 6) has passed for exactly these settings. " +
-                       "All other options are on the Advanced tab.",
-                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8), MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Left
-            });
+            var root = new StackPanel { Margin = new Thickness(10) };
+            root.Children.Add(TCardBox("SETUP", TLabel(
+                "Work through the steps from top to bottom. Every step shows a green tick when it is done. " +
+                "Closed loop stays locked until the verification test (step 6) has passed for exactly these settings. " +
+                "All other options are on the Advanced tab.", TText)));
 
             // 1 ---------------------------------------------------------------------------------
             var port = new ComboBox { IsEditable = true, Width = 140, Text = s.ComPort };
@@ -188,12 +185,12 @@ namespace SimSpares.AdaptiveMotion
         private FrameworkElement Step(string title, Func<StepState> state, params FrameworkElement[] content)
         {
             var box = new StackPanel();
-            var head = new StackPanel { Orientation = Orientation.Horizontal };
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
             var mark = new TextBlock { FontSize = 16, FontWeight = FontWeights.Bold, Width = 22, VerticalAlignment = VerticalAlignment.Center };
             head.Children.Add(mark);
-            head.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            head.Children.Add(new TextBlock { Text = title.ToUpperInvariant(), FontSize = 13, FontWeight = FontWeights.Bold, Foreground = TAccent, VerticalAlignment = VerticalAlignment.Center });
             box.Children.Add(head);
-            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(22, 2, 0, 4), MaxWidth = 820, HorizontalAlignment = HorizontalAlignment.Left };
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(22, 2, 0, 6), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left };
             box.Children.Add(status);
             var body = new StackPanel { Margin = new Thickness(22, 0, 0, 0) };
             foreach (var c in content) body.Children.Add(c);
@@ -207,12 +204,12 @@ namespace SimSpares.AdaptiveMotion
             });
             return new Border
             {
-                BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0x80, 0x80, 0x80)), BorderThickness = new Thickness(0, 0, 0, 1),
-                Padding = new Thickness(0, 8, 0, 10), Child = box
+                Background = TCard, BorderBrush = TLine, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(14, 10, 14, 12), Margin = new Thickness(0, 0, 0, 10), Child = box
             };
         }
 
-        private static TextBlock Hint(string t) => new TextBlock { Text = t, TextWrapping = TextWrapping.Wrap, Opacity = 0.7, Margin = new Thickness(0, 4, 0, 0), MaxWidth = 800, HorizontalAlignment = HorizontalAlignment.Left };
+        private static TextBlock Hint(string t) => new TextBlock { Text = t, TextWrapping = TextWrapping.Wrap, Foreground = TMuted, FontSize = 11.5, Margin = new Thickness(0, 6, 0, 0), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Left };
 
         // =====================================================================================
         // Verify tab
@@ -221,7 +218,7 @@ namespace SimSpares.AdaptiveMotion
         {
             var s = _p.Settings;
             var o = s.Verify;
-            var dock = new DockPanel { Margin = new Thickness(8) };
+            var dock = new DockPanel { Margin = new Thickness(10) };
 
             var top = new StackPanel();
             // Safety banner: the test drives the rig by itself
@@ -234,8 +231,9 @@ namespace SimSpares.AdaptiveMotion
             warn.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(0xF3, 0xF5, 0xF1)), Margin = new Thickness(0, 6, 0, 0),
                 Text = "After the test the rig stays at centre for a few seconds (Hold at centre after test) and then moves to its PARK position: " +
                        "SimHub sends no motion while idle, so the controller parks the rig. Stay clear until it has stopped moving." });
-            top.Children.Add(new Border { Child = warn, Padding = new Thickness(10, 8, 10, 8), Margin = new Thickness(0, 0, 0, 6), CornerRadius = new CornerRadius(2),
-                BorderThickness = new Thickness(2), BorderBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x7A, 0x29)), Background = new SolidColorBrush(Color.FromRgb(0x17, 0x1B, 0x19)) });
+            top.Children.Add(new Border { Child = warn, Padding = new Thickness(14, 10, 14, 12), Margin = new Thickness(0, 0, 0, 10), CornerRadius = new CornerRadius(3),
+                BorderThickness = new Thickness(2), BorderBrush = new SolidColorBrush(Color.FromRgb(0xFF, 0x7A, 0x29)), Background = TCard });
+            var test = new StackPanel();
 
             _vRange = Btn("", () =>
             {
@@ -263,7 +261,7 @@ namespace SimSpares.AdaptiveMotion
                 }
             });
             _vStop = Btn("Stop (return to centre)", () => _p.StopVerification());
-            top.Children.Add(Buttons(_vRange, _vRun, _vStop,
+            test.Children.Add(Buttons(_vRange, _vRun, _vStop,
                 Btn("Open report folder", () =>
                 {
                     string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Adaptive Motion IMU", "verification");
@@ -276,18 +274,22 @@ namespace SimSpares.AdaptiveMotion
             opts.Children.Add(Inline("Unpark nullCAT automatically (after the safety check)", AutoUnparkBox()));
             opts.Children.Add(Inline("Hold at centre after test (s)", Num(o.HoldSec, v => { o.HoldSec = Math.Max(0, Math.Min(60, v)); _p.SaveSettings(); })));
             opts.Children.Add(Inline("Min tolerance (deg)", Num(o.TolMinDeg, v => { o.TolMinDeg = Math.Max(0.1, Math.Min(2, v)); _p.SaveSettings(); })));
-            top.Children.Add(opts);
-            _vNullcat = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 4, 0, 0) };
-            top.Children.Add(_vNullcat);
-            _vBlockers = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = TodoBrush, Margin = new Thickness(0, 4, 0, 4) };
-            top.Children.Add(_vBlockers);
+            test.Children.Add(opts);
+            _vNullcat = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 6, 0, 0) };
+            test.Children.Add(_vNullcat);
+            _vBlockers = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = TodoBrush, Margin = new Thickness(0, 4, 0, 0) };
+            test.Children.Add(_vBlockers);
+            top.Children.Add(TCardBox("VERIFICATION TEST", test));
             DockPanel.SetDock(top, Dock.Top);
             dock.Children.Add(top);
 
-            _vFindings = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
-            DockPanel.SetDock(_vFindings, Dock.Bottom);
-            dock.Children.Add(_vFindings);
-            dock.Children.Add(new VerifyChart(_p));
+            _vFindings = new TextBlock { TextWrapping = TextWrapping.Wrap };
+            var findings = TCardBox("RESULT", _vFindings);
+            findings.Margin = new Thickness(0, 10, 0, 0);
+            DockPanel.SetDock(findings, Dock.Bottom);
+            dock.Children.Add(findings);
+            dock.Children.Add(new Border { Child = new VerifyChart(_p), Background = TCard, BorderBrush = TLine, BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(3), Padding = new Thickness(6) });
             return dock;
         }
 
