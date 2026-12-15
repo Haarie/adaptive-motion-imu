@@ -271,7 +271,7 @@ namespace SimSpares.AdaptiveMotion.Core
             var fits = new Dictionary<int, double>();
             foreach (int sgn in new[] { -1, 1 })
             {
-                var f = EffectFit.FitBestLag(X, Y, T, Math.Min(_lag, 0.6), 0.6, 0.02 * _limit, 0.80 * _limit, 300, sgn);
+                var f = EffectFit.FitBinnedBestLag(X, Y, T, Math.Min(_lag, 0.6), 0.6, 0.80 * _limit, sgn);
                 if (f != null) fits[sgn] = Math.Abs(f.Slope);
             }
             if (Phase == TunePhase.Measuring)

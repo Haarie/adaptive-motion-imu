@@ -339,14 +339,17 @@ body += [PageBreak(), H1("12  Motion auto-tune"),
             "profile on the Tune tab. The plugin only tunes and applies values while that profile is active and never changes another profile."),
     steps(["Set up your favourite car in the clone by hand: travel limits, response, smoothing (see the tuning log).",
            "Start Assetto Corsa with that car on track in <b>AI mode</b> and press <b>MEASURE REFERENCE CAR</b>. It measures each effect "
-           "in isolation and changes nothing; the measured response becomes the target for all cars.",
+           "in isolation and changes nothing; the measured response becomes the target for all cars. Sit in the rig as when you "
+           "drive while the AI laps: your weight changes how the seat moves, so measure the reference and every tune the same way.",
            "Load another car (AI mode) and press <b>START TUNE</b>. Per effect: isolate, measure two laps, set the strength, confirm one lap "
            "(one correction if more than 5 % off). Then one check lap with all effects on.",
            "The result is stored per car and applied when you load that car, as long as the auto-tune profile is active.",
            "Changing a strength by hand in SimHub is fine: the plugin sees it within 5 seconds and keeps it for the loaded car "
            "(or for untuned cars). For the reference car, press MEASURE REFERENCE CAR afterwards so the targets follow."]),
     P("Surge to pitch is measured and tuned separately for acceleration and braking, because SimHub has a separate Response "
-      "for each and a car pitches differently under each (for example 1.6 °/g accelerating, 0.7 °/g braking). The Tune tab shows "
+      "for each and a car pitches differently under each (for example 1.9 °/g accelerating, 0.7 °/g braking). Each side is fitted "
+      "through the average seat response per step of input, so short, scattered braking moments still give a clean value; a side "
+      "that cannot be measured keeps its previous target. The Tune tab shows "
       "both targets below the target row; the Surge box there is their average, and changing it scales both. A reference measured "
       "with plugin 1.5.2 or older has one Surge target: press MEASURE REFERENCE CAR once more to get one per side."),
     H2("Car types"),
@@ -416,6 +419,6 @@ body += [PageBreak(), H1("13  Troubleshooting"),
 ]
 
 doc = ManualDoc(OUT, "Adaptive Motion IMU\nSimHub Plugin", "Setup, verification, closed loop, nullCAT",
-                "Plugin manual v2.5 · plugin 1.5.3 · firmware 1.3.1 · December 2026", "Sim racing motion · closed loop")
+                "Plugin manual v2.6 · plugin 1.5.4 · firmware 1.3.1 · December 2026", "Sim racing motion · closed loop")
 doc.build(story + start(body))
 print("wrote", OUT)

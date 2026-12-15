@@ -449,6 +449,44 @@ static partial class CoreTests
                   $"Split_Tune_EachSideToItsTarget ({api.Range(TuneEffect.SurgeToPitch, "SeparateScalingRange.Negative"):F0} / {api.Range(TuneEffect.SurgeToPitch, "SeparateScalingRange.Positive"):F0})");
         }
 
+        // 1.5.4: the seat sits slightly nose-down at zero input (as measured on the rig, about -0.2 deg): both sides still measured
+        {
+            var api = SplitApi(100, 100); var ts = new TuneSession(api, targets, "lotus", 0.07) { MeasureOnly = true }; ts.Start();
+            var sf = seat(api);
+            DriveUntilDone(ts, api, resp, seat: (e, xd) => { double v = sf(e, xd); return double.IsNaN(v) ? v : v - 0.25; });
+            var r = ts.Results.First(x => x.Effect == TuneEffect.SurgeToPitch);
+            Check(r.SideBefore.ContainsKey(-1) && r.SideBefore.ContainsKey(1) && Near(r.SideBefore[-1], 1.6, 0.1) && Near(r.SideBefore[1], 0.35, 0.04),
+                  "Split_Reference_SeatOffset_BothSidesMeasured (" + string.Join(", ", r.SideBefore.Select(k => k.Key + ":" + k.Value.ToString("F2"))) + ")");
+        }
+
+        // 1.5.4: braking is short and scattered (sample R2 well under 0.5) but linear on average: still measured
+        {
+            var api = SplitApi(100, 100); var ts = new TuneSession(api, targets, "lotus", 0.07) { MeasureOnly = true }; ts.Start();
+            var sf = seat(api); uint lcg = 12345;
+            DriveUntilDone(ts, api, resp, seat: (e, xd) =>
+            {
+                double v = sf(e, xd); if (double.IsNaN(v)) return v;
+                lcg = lcg * 1664525u + 1013904223u; double n = ((lcg >> 8) / 16777216.0 - 0.5) * 1.6;   // +-0.8 deg uniform noise
+                return xd > 0 ? v + n : v;
+            });
+            var r = ts.Results.First(x => x.Effect == TuneEffect.SurgeToPitch);
+            Check(r.SideBefore.ContainsKey(1) && Near(r.SideBefore[1], 0.35, 0.06) && r.SideBefore.ContainsKey(-1) && Near(r.SideBefore[-1], 1.6, 0.1),
+                  "Split_Reference_ScatteredBraking_Measured (" + string.Join(", ", r.SideBefore.Select(k => k.Key + ":" + k.Value.ToString("F2"))) + ")");
+        }
+
+        // 1.5.4: only one side measured -> the other side keeps its old target, the single target is not replaced by one side
+        {
+            var st = new CarSetupStore { ReferenceCar = "lotus" }; st.TypeByCar["lotus"] = "GT";
+            st.Targets.PerUnit[TuneEffect.SurgeToPitch] = 1.0;
+            st.RegisterReference("GT", "lotus", new Dictionary<TuneEffect, double> { { TuneEffect.SurgeToPitch, 1.9 } }, new Dictionary<string, double>(),
+                                 new Dictionary<string, double> { { "SurgeToPitch|-1", 1.9 } });
+            Check(st.Targets.HasSides(TuneEffect.SurgeToPitch) && Near(st.Targets.Target(TuneEffect.SurgeToPitch, -1), 1.9, 1e-9) && Near(st.Targets.Target(TuneEffect.SurgeToPitch, 1), 1.0, 1e-9)
+                  && Near(st.Targets.PerUnit[TuneEffect.SurgeToPitch], 1.45, 1e-9), "RegisterReference_OneSide_KeepsOtherSide");
+            st.RegisterReference("GT", "lotus", new Dictionary<TuneEffect, double> { { TuneEffect.SurgeToPitch, 0.7 } }, new Dictionary<string, double>(),
+                                 new Dictionary<string, double> { { "SurgeToPitch|1", 0.7 } });
+            Check(Near(st.Targets.Target(TuneEffect.SurgeToPitch, -1), 1.9, 1e-9) && Near(st.Targets.Target(TuneEffect.SurgeToPitch, 1), 0.7, 1e-9), "RegisterReference_OtherSideLater_KeepsFirst");
+        }
+
         // targets per type keep the sides (percentage applies to both)
         {
             var st = new CarSetupStore { ReferenceCar = "lotus" }; st.TypeByCar["lotus"] = "GT";

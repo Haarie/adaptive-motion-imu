@@ -163,7 +163,7 @@ namespace SimSpares.AdaptiveMotion
                 if (Settings.Tune.BaseIntensities.Count == 0) Settings.Tune.BaseIntensities = CarSetupStore.FromSnapshot(ts.Backup);
                 SaveSettings();
                 LogEvent((reference ? "TUNE REFERENCE " : "TUNE START ") + _carName + " (" + type + ")");
-                Note("Motion tune started for " + _carName + ": keep the car lapping in AI mode, nobody needs to sit in the rig");
+                Note("Motion tune started for " + _carName + ": keep the car lapping in AI mode and sit in the rig as when you drive (your weight changes how the seat moves)");
             });
             why = null;
             return true;
