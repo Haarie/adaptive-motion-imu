@@ -18,6 +18,7 @@ namespace SimSpares.AdaptiveMotion
     {
         private readonly AdaptiveMotionPlugin _p;
         private readonly TextBlock _live = Mono();
+        private readonly TextBlock _limiterText = new TextBlock { TextWrapping = TextWrapping.Wrap };
         private readonly TextBlock _msg = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
         private readonly DispatcherTimer _timer;
         private Button _logBtnLive, _logBtnSettings;
@@ -66,6 +67,16 @@ namespace SimSpares.AdaptiveMotion
             root.Children.Add(Header("What the plugin is allowed to do"));
             root.Children.Add(Row("Mode", EnumBox(s.Mode, v => s.Mode = v)));
             root.Children.Add(Row("Adaptive enabled", Check(s.AdaptiveEnabled, v => s.AdaptiveEnabled = v)));
+
+            // ---------------- Rev limiter -------------------------------------------------------
+            root.Children.Add(Header("Rev limiter damper"));
+            root.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6), Text =
+                "On the rev limiter the engine cuts and fires: the nose drops at once and rocks. While the car is on the limiter the plugin "
+                + "slows and reduces the pitch movement, and fades back when you shift or lift. The limiter rpm is learned per car the first "
+                + "time you hit it. Works in UDP proxy mode." });
+            root.Children.Add(Row("Damping on the limiter (%, 0 = off)", Num(s.LimiterDampingPct, v => s.LimiterDampingPct = Math.Max(0, Math.Min(100, v)))));
+            root.Children.Add(Row("This car", _limiterText));
+            root.Children.Add(Buttons(Btn("Forget this car's limiter", () => _p.ForgetLimiter())));
 
             // ---------------- Logging -----------------------------------------------------------
             root.Children.Add(Header("Data logging (CSV)"));
@@ -195,6 +206,11 @@ namespace SimSpares.AdaptiveMotion
         {
             var st = _p.State;
             var g = _p.Controller.Snapshot;
+            double lr = _p.LimiterRpmForCar;
+            string lt = string.IsNullOrEmpty(_p.LimiterCar) ? "no car loaded"
+                : _p.LimiterCar + ": " + (double.IsNaN(lr) ? "limiter not learned yet (hit it once at full throttle)" : "limiter " + lr.ToString("F0", CultureInfo.InvariantCulture) + " rpm")
+                  + (_p.Limiter.Engaged ? "  ·  ON THE LIMITER" : "");
+            if (_limiterText.Text != lt) _limiterText.Text = lt;
             var xf = _p.Proxy.Transformer;
             string axes = xf == null ? "-" : string.Join(" ", xf.LastAxes.Select(v => v.ToString("F0", CultureInfo.InvariantCulture)));
             _live.Text = string.Format(CultureInfo.InvariantCulture,

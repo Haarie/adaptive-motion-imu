@@ -259,6 +259,8 @@ namespace SimSpares.AdaptiveMotion.Core
         }
 
         public PacketLayout Layout => _l;
+        /// <summary>Optional shaping of the pitch mode after the gains (rev limiter damper); only while the proxy is active.</summary>
+        public Func<double, double> PitchShaper { get; set; }
         public double[] LastAxes => (double[])_axes.Clone();
         public double[] Neutral => (double[])_neutral.Clone();
         public double PitchMode => _scaler.LastPitchMode / (_l.MaxValue / 2.0);   // fraction of half range
@@ -337,7 +339,7 @@ namespace SimSpares.AdaptiveMotion.Core
                 maxDev = Math.Max(maxDev, Math.Abs(_dev[i]));
             }
             // Always decompose so the lag estimator sees commanded modes, even when passive
-            _scaler.Apply(_dev, _dev.Length, active ? g : GainSnapshot.Unity);
+            _scaler.Apply(_dev, _dev.Length, active ? g : GainSnapshot.Unity, active ? PitchShaper : null);
             if (!active) return null;   // bytes untouched
 
             var outAxes = new double[_axes.Length];

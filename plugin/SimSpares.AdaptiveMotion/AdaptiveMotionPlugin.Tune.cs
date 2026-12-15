@@ -163,7 +163,7 @@ namespace SimSpares.AdaptiveMotion
                 if (Settings.Tune.BaseIntensities.Count == 0) Settings.Tune.BaseIntensities = CarSetupStore.FromSnapshot(ts.Backup);
                 SaveSettings();
                 LogEvent((reference ? "TUNE REFERENCE " : "TUNE START ") + _carName + " (" + type + ")");
-                Note("Motion tune started for " + _carName + ": keep the car lapping in AI mode, nobody needs to sit in the rig");
+                Note("Motion tune started for " + _carName + ": keep the car lapping in AI mode and sit in the rig as when you drive (your weight changes how the seat moves)");
             });
             why = null;
             return true;
@@ -184,7 +184,7 @@ namespace SimSpares.AdaptiveMotion
             {
                 if (!_gameRunning) { StopTune("the game stopped"); return; }
                 var st = State;
-                var s = new TuneSample { T = now, Laps = _laps, Car = _carName };
+                var s = new TuneSample { T = now, Laps = _laps, Car = _carName, OnLimiter = Limiter.Engaged };
                 if (ts.Phase == TunePhase.Checking)
                 {
                     double lp = Settings.Rig.MaxPitchDeg > 0 ? Math.Abs(st.PitchDeg) / Settings.Rig.MaxPitchDeg : 0;

@@ -95,13 +95,31 @@ namespace SimSpares.AdaptiveMotion.Core
             if (string.IsNullOrEmpty(ReferenceCar) || string.Equals(ReferenceCar, car, StringComparison.OrdinalIgnoreCase) || string.Equals(ReferenceType, type, StringComparison.OrdinalIgnoreCase))
             {
                 ReferenceCar = car;
+                var oldSides = new Dictionary<string, double>(Targets.SideTargets);
+                var oldPerUnit = new Dictionary<TuneEffect, double>(Targets.PerUnit);
                 foreach (var kv in measured)
                 {
                     Targets.PerUnit[kv.Key] = kv.Value;
                     Targets.SideTargets.Remove(TargetTable.SideKey(kv.Key, -1));   // a fresh measurement replaces old side targets
                     Targets.SideTargets.Remove(TargetTable.SideKey(kv.Key, 1));
                 }
-                if (sides != null) foreach (var kv in sides) Targets.SideTargets[kv.Key] = kv.Value;
+                if (sides != null && sides.Count > 0)
+                {
+                    foreach (var eff in sides.Keys.Select(k => k.Split('|')[0]).Distinct().ToList())
+                    {
+                        var e = (TuneEffect)Enum.Parse(typeof(TuneEffect), eff);
+                        foreach (int sgn in new[] { -1, 1 })
+                        {
+                            string sk = TargetTable.SideKey(e, sgn);
+                            if (sides.TryGetValue(sk, out var v) && v > 0) Targets.SideTargets[sk] = v;
+                            else if (oldSides.TryGetValue(sk, out var o) && o > 0) Targets.SideTargets[sk] = o;            // side not measured: keep its target
+                            else if (oldPerUnit.TryGetValue(e, out var p) && p > 0) Targets.SideTargets[sk] = p;           // or the old single target
+                        }
+                        double a = Targets.SideTargets.TryGetValue(TargetTable.SideKey(e, -1), out var na) ? na : double.NaN;
+                        double b = Targets.SideTargets.TryGetValue(TargetTable.SideKey(e, 1), out var nb) ? nb : double.NaN;
+                        if (a > 0 && b > 0) Targets.PerUnit[e] = (a + b) / 2;
+                    }
+                }
             }
         }
 

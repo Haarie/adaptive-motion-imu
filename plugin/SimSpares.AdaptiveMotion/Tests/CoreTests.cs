@@ -31,6 +31,7 @@ static partial class CoreTests
         ImportTests();
         TextPacketTests();
         TuneTests();
+        LimiterTests();
         Console.WriteLine($"{passes} passed, {fails} failed");
         return fails == 0 ? 0 : 1;
     }
