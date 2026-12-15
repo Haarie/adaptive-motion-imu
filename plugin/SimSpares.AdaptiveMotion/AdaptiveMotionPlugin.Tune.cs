@@ -184,7 +184,7 @@ namespace SimSpares.AdaptiveMotion
             {
                 if (!_gameRunning) { StopTune("the game stopped"); return; }
                 var st = State;
-                var s = new TuneSample { T = now, Laps = _laps, Car = _carName };
+                var s = new TuneSample { T = now, Laps = _laps, Car = _carName, OnLimiter = Limiter.Engaged };
                 if (ts.Phase == TunePhase.Checking)
                 {
                     double lp = Settings.Rig.MaxPitchDeg > 0 ? Math.Abs(st.PitchDeg) / Settings.Rig.MaxPitchDeg : 0;

@@ -74,7 +74,7 @@ namespace SimSpares.AdaptiveMotion.Core
         /// <summary>
         /// Scale <paramref name="dev"/> (actuator deviations from neutral) in place.
         /// </summary>
-        public void Apply(double[] dev, int count, GainSnapshot g)
+        public void Apply(double[] dev, int count, GainSnapshot g, Func<double, double> pitchShaper = null)
         {
             int n = Math.Min(count, LayoutAxes);
             if (n == LayoutAxes && n > 0)
@@ -91,6 +91,7 @@ namespace SimSpares.AdaptiveMotion.Core
                     if (_modeChannel[r] == Channel.Pitch) LastPitchMode = modes[r];
                     if (_modeChannel[r] == Channel.Roll) LastRollMode = modes[r];
                     modes[r] *= g.Combined(_modeChannel[r]);
+                    if (pitchShaper != null && _modeChannel[r] == Channel.Pitch) modes[r] = pitchShaper(modes[r]);
                 }
                 for (int r = 0; r < n; r++)
                 {

@@ -38,6 +38,7 @@ namespace SimSpares.AdaptiveMotion
         private double _nextLogSec;
         private bool _autoLogging;
         private volatile string _gameName = "", _carName = "", _trackName = "", _gear = "";
+        private double _throttle = double.NaN;
         private double _speedKmh = double.NaN, _rpm = double.NaN, _gSurge = double.NaN, _gSway = double.NaN, _gHeave = double.NaN;
 
         // --- latest data (written on the IMU thread, read on SimHub/UI threads) -------------------
@@ -160,6 +161,7 @@ namespace SimSpares.AdaptiveMotion
 
             RegisterProperties();
             AttachTuneProperties();
+            AttachLimiterProperties();
             RegisterActionsAndEvents();
             ApplySettings();
             CheckSimHubMotionAtStart();
@@ -197,6 +199,7 @@ namespace SimSpares.AdaptiveMotion
                 {
                     _otherNoted = false; _templateSaved = false;
                     var xf = new MotionPacketTransformer(Settings.Packet, Settings.Actuators, Settings.Neutral);
+                    xf.PitchShaper = m => Limiter.ShapePitch(m, ImuSerialLink.NowSec);
                     Proxy.Start(Settings.ProxyListenPort, Settings.ProxyTargetHost, Settings.ProxyTargetPort, xf,
                                 () => Controller.Snapshot, () => ProxyActive);
                     Proxy.SeedTemplate(SavedOrSynthesizedTemplate());
@@ -811,6 +814,7 @@ namespace SimSpares.AdaptiveMotion
             if (wasRunning && !_gameRunning) _gameStoppedSec = now;
             Controller.Tick(now);
             ReadGameData(data);
+            UpdateLimiter(now);
             if (_gameRunning && Verifying) StopVerification("a game started");
             if (Verifying && !Proxy.Running) { lock (VerifyLock) { _lastRun = _verifyRun; _verifyRun = null; } Note("Verification stopped: the proxy stopped"); }
             FinishVerificationIfDone();
@@ -1075,7 +1079,7 @@ namespace SimSpares.AdaptiveMotion
             "cue_surge_g", "cue_sway_g", "cue_heave_g", "lin_surge_g", "lin_sway_g", "lin_heave_g",
             "peak_g", "vib_rms_g", "flags", "gain_global", "gain_pitch", "gain_roll", "gain_heave", "status",
             "level_global", "level_pitch", "level_roll", "level_heave", "applying", "cmd_pitch", "cmd_roll",
-            "cmd_pitch_deg", "cmd_roll_deg", "game_running", "speed_kmh", "gear", "rpm", "game_accel_surge", "game_accel_sway", "game_accel_heave", "imu_temp_c", "event"
+            "cmd_pitch_deg", "cmd_roll_deg", "game_running", "speed_kmh", "gear", "rpm", "game_accel_surge", "game_accel_sway", "game_accel_heave", "limiter", "imu_temp_c", "event"
         };
 
         public void StartLog()
@@ -1095,7 +1099,7 @@ namespace SimSpares.AdaptiveMotion
                 string.Format(inv, "limits pitch {0} roll {1} deg, rate {2} deg/s, heave {3} g, cue {4} g, vib {5} g, knee {6}, min gain {7}, impact {8} g, trip {9}/{10} deg",
                     c.PitchLimitDeg, c.RollLimitDeg, c.RateLimitDps, c.HeaveLimitG, c.CueLimitG, c.VibLimitG, c.Knee, c.MinGain, c.ImpactG, c.PitchHardDeg, c.RollHardDeg),
                 "flags: 1 I2C error, 2 gyro calibrated, 4 accel sat, 8 gyro sat, 16 clone IMU, 32 frames dropped, 64 tilt correction gated, 128 still",
-                "level_* = fraction of each limit in use (1 = at the limit); events (TRIP, IMPACT, messages) are rows with only time_s and event"
+                "level_* = fraction of each limit in use (1 = at the limit); events (TRIP, IMPACT, messages) are rows with only time_s and event; limiter = rev limiter damper engaged (0-1)"
             };
             _nextLogSec = 0;
             Logger.Start(Settings.LogFolder, tag, string.Join(",", LogColumns), comments, ImuSerialLink.NowSec);
@@ -1140,6 +1144,7 @@ namespace SimSpares.AdaptiveMotion
                 n(_gSurge, "F3"); n(_gSway, "F3"); n(_gHeave, "F3");
             }
             else sb.Append(",,,,,,");
+            n(Limiter.Amount, "F2");
             if (!double.IsNaN(_imuTempC)) sb.Append(_imuTempC.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
             sb.Append(',');
             if (evt != null) sb.Append('"').Append(evt).Append('"');
@@ -1182,6 +1187,7 @@ namespace SimSpares.AdaptiveMotion
             _trackName = Convert.ToString(Prop(nd, "TrackName")) ?? "";
             _speedKmh = Num(Prop(nd, "SpeedKmh"));
             _rpm = Num(Prop(nd, "Rpms"));
+            _throttle = Num(Prop(nd, "Throttle"));
             _gear = Convert.ToString(Prop(nd, "Gear")) ?? "";
             _gSurge = Num(Prop(nd, "AccelerationSurge"));
             _gSway = Num(Prop(nd, "AccelerationSway"));

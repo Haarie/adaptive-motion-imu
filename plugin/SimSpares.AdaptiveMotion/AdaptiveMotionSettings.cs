@@ -91,6 +91,10 @@ namespace SimSpares.AdaptiveMotion
         // --- updates ------------------------------------------------------------------------
         public string UpdateRepo = "Haarie/adaptive-motion-imu";   // public GitHub repo with releases
         public bool UpdateCheckOnStart = true;
+
+        // --- rev limiter damper (1.5.4) -----------------------------------------------------------
+        public double LimiterDampingPct = 60;    // 0 = off; how much pitch is slowed and reduced while on the limiter
+        public System.Collections.Generic.Dictionary<string, double> LimiterRpmByCar = new System.Collections.Generic.Dictionary<string, double>();
         public bool UpdateIncludePrerelease = false;
     }
 }

@@ -228,6 +228,14 @@ body += sect("What the plugin is allowed to do", [
     ["Mode", "MonitorOnly", "MonitorOnly, UdpProxy or SimHubGainEvents. Setup step 4 sets UdpProxy."],
     ["Adaptive enabled", "on", "Closed loop on/off; only takes effect once the test has passed (same as Setup step 7 and the TOGGLE ADAPTIVE button)."],
 ])
+body += sect("Rev limiter damper", [
+    ["Damping on the limiter", "60 %", "On the rev limiter the engine cuts and fires: the nose drops about 1° at once and rocks. While "
+     "the car is on the limiter the plugin slows and reduces the pitch movement (60 %: about 0.3 s slower, 30 % less) and fades back "
+     "in 0.4 s after you shift or lift. 0 % = off. UdpProxy mode only."],
+    ["This car / Forget", "learned", "The limiter rpm is learned per car the first time you hit it at full throttle (the rpm has to saw "
+     "at its maximum for 0.3 s, so revving past it does not count). Forget clears it for the loaded car. Tune laps on the limiter "
+     "are not measured."],
+])
 body += sect("Envelope", [
     ["Pitch/roll limits follow SimHub", "on", "Limits = SimHub's motion limits, set at every start and import. Typing a limit turns it off."],
     ["Pitch / roll limit", "SimHub's", "Tilt at which that axis is at 100 %."],

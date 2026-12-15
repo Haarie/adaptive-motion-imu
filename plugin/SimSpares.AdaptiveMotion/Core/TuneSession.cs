@@ -48,6 +48,7 @@ namespace SimSpares.AdaptiveMotion.Core
         public double T, InputX, SeatY, SeatLimit;
         public int Laps;
         public string Car;
+        public bool OnLimiter;   // rev limiter: the cut-and-fire pulses are not a normal response, not measured
     }
 
     public enum TunePhase { Idle, Measuring, Confirming, Checking, Done, Aborted }
@@ -144,6 +145,8 @@ namespace SimSpares.AdaptiveMotion.Core
 
         public void Stop(string reason) { if (Phase == TunePhase.Measuring || Phase == TunePhase.Confirming || Phase == TunePhase.Checking) Abort(reason, restore: true); }
 
+        internal int SegmentSamples => _x.Count;
+
         public void Add(TuneSample s)
         {
             if (Phase != TunePhase.Measuring && Phase != TunePhase.Confirming && Phase != TunePhase.Checking) return;
@@ -153,7 +156,7 @@ namespace SimSpares.AdaptiveMotion.Core
             {
                 if (s.SeatLimit > 0) PeakDemand = Math.Max(PeakDemand, Math.Abs(s.SeatY) / s.SeatLimit);
             }
-            else if (!double.IsNaN(s.InputX) && !double.IsNaN(s.SeatY))
+            else if (!double.IsNaN(s.InputX) && !double.IsNaN(s.SeatY) && !s.OnLimiter)
             {
                 _x.Add(s.InputX); _y.Add(s.SeatY); _t.Add(s.T); _limit = s.SeatLimit;
             }

@@ -97,7 +97,7 @@ plugin drives the rig it alternates the command by one count per packet: nullCAT
 the target; *Start tune* sets SimHub's effect strengths for another car to match, through SimHub's Motion API
 (`http://127.0.0.1:8888/api/Motion/`). The tune never pushes an effect past its Travel limit, raises at most x2 per step, puts a
 change back when the response flattens, and leaves smoothing alone. Results are per car and applied when that car is loaded while
-the auto-tune profile is active. Strengths you change by hand in SimHub are adopted for the loaded car, never reverted. Surge to pitch is measured and tuned per side (acceleration and braking each get their own target).
+the auto-tune profile is active. Strengths you change by hand in SimHub are adopted for the loaded car, never reverted. Surge to pitch is measured and tuned per side (acceleration and braking each get their own target). A rev limiter damper (Advanced tab, adjustable, 0 % = off) smooths the pitch kick of the limiter's cut-and-fire.
 Each car has a type (Formula, Prototype, GT, Touring, Road, Rally, Drift; guessed, changeable on the tab) with percentages per effect
 relative to the reference car, or its own reference car once one of that type is measured. Stop, a car change or an API error restores every effect. Simulated run: `bash plugin/tools/simtune/run.sh`.
 
