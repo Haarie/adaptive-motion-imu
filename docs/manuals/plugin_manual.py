@@ -230,8 +230,8 @@ body += sect("What the plugin is allowed to do", [
 ])
 body += sect("Rev limiter damper", [
     ["Damping on the limiter", "60 %", "On the rev limiter the engine cuts and fires: the nose drops about 1° at once and rocks. While "
-     "the car is on the limiter the plugin slows and reduces the pitch movement (60 %: about 0.3 s slower, 30 % less) and fades back "
-     "in 0.4 s after you shift or lift. 0 % = off. UdpProxy mode only."],
+     "you accelerate into the limiter the plugin slows the pitch movement (60 %: about 0.3 s slower) and fades back in 0.4 s after "
+     "you shift or lift; it never steps the seat. A downshift blip under braking does not engage it. 0 % = off. UdpProxy mode only."],
     ["This car / Forget", "learned", "The limiter rpm is learned per car the first time you hit it at full throttle (the rpm has to saw "
      "at its maximum for 0.3 s, so revving past it does not count). Forget clears it for the loaded car. Tune laps on the limiter "
      "are not measured."],
@@ -427,6 +427,6 @@ body += [PageBreak(), H1("13  Troubleshooting"),
 ]
 
 doc = ManualDoc(OUT, "Adaptive Motion IMU\nSimHub Plugin", "Setup, verification, closed loop, nullCAT",
-                "Plugin manual v2.6 · plugin 1.5.4 · firmware 1.3.1 · December 2026", "Sim racing motion · closed loop")
+                "Plugin manual v2.7 · plugin 1.5.5 · firmware 1.3.1 · December 2026", "Sim racing motion · closed loop")
 doc.build(story + start(body))
 print("wrote", OUT)

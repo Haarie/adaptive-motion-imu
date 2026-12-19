@@ -71,8 +71,8 @@ namespace SimSpares.AdaptiveMotion
             // ---------------- Rev limiter -------------------------------------------------------
             root.Children.Add(Header("Rev limiter damper"));
             root.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6), Text =
-                "On the rev limiter the engine cuts and fires: the nose drops at once and rocks. While the car is on the limiter the plugin "
-                + "slows and reduces the pitch movement, and fades back when you shift or lift. The limiter rpm is learned per car the first "
+                "On the rev limiter the engine cuts and fires: the nose drops at once and rocks. While you accelerate into the limiter the "
+                + "plugin slows the pitch movement, and fades back when you shift or lift. A downshift blip under braking does not count. The limiter rpm is learned per car the first "
                 + "time you hit it. Works in UDP proxy mode." });
             root.Children.Add(Row("Damping on the limiter (%, 0 = off)", Num(s.LimiterDampingPct, v => s.LimiterDampingPct = Math.Max(0, Math.Min(100, v)))));
             root.Children.Add(Row("This car", _limiterText));

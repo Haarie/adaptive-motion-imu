@@ -63,6 +63,52 @@ static partial class CoreTests
             s4.Apply(rollOnly, 4, GainSnapshot.Unity, m => m * 0.5);
             Check(Near(pitchOnly[0], 50, 1e-9) && Near(pitchOnly[2], -50, 1e-9) && Near(rollOnly[0], 80, 1e-9) && Near(rollOnly[1], -80, 1e-9), "Limiter_Shaper_PitchModeOnly");
         }
+        // 8. 1.5.5: a downshift blip under braking reaches the limiter rpm but is not the limiter
+        {
+            var lim = new LimiterDamper(new Dictionary<string, double> { { "lotus", 7200 } });
+            bool any = false; string gear = "5";
+            for (double t = 0; t < 2; t += 0.016)
+            {
+                if (t > 0.5) gear = "4"; if (t > 1.1) gear = "3";
+                double rpm = (t > 0.5 && t < 0.8) || (t > 1.1 && t < 1.4) ? 7180 : 6500;   // blips to the limiter
+                lim.Update("lotus", rpm, 1, 160, t, 12.0, gear);                           // braking 1.2 g
+                any |= lim.Engaged;
+            }
+            Check(!any, "Limiter_DownshiftBlipUnderBraking_NotEngaged");
+        }
+        // 9. 1.5.5: accelerating into the limiter engages, and stays on while the accel collapses on the cut
+        {
+            var lim = new LimiterDamper(new Dictionary<string, double> { { "lotus", 7200 } });
+            bool on = false;
+            for (double t = 0; t < 1.5; t += 0.016)
+            {
+                double rpm = t < 0.5 ? 6000 + 2300 * t : 7120 + 60 * Math.Sign(Math.Sin(t * 50));
+                double surge = t < 0.55 ? -5.0 : 0.3 * Math.Sin(t * 60);                  // accelerating, then the cut
+                lim.Update("lotus", rpm, 1, 140, t, surge, "3");
+                if (t > 1.0) on = lim.Engaged;
+            }
+            Check(on, "Limiter_AcceleratingIntoLimiter_Engaged");
+        }
+        // 10. 1.5.5: engaging or releasing never makes a step in the pitch (smoothing only, no level change)
+        {
+            var lim = new LimiterDamper(new Dictionary<string, double> { { "lotus", 7200 } }) { StrengthPct = 100 };
+            double maxStep = 0, prev = double.NaN, gt = 0;
+            for (double t = 0; t < 2.0; t += 0.004)
+            {
+                if (t >= gt) { bool onLim = t > 0.5 && t < 1.2; lim.Update("lotus", onLim ? 7150 : 6000, 1, 140, t, onLim ? 0 : -5, "3"); gt += 0.016; }
+                double o = lim.ShapePitch(-1.5, t);                                          // a steady 1.5 deg pitch
+                if (!double.IsNaN(prev)) maxStep = Math.Max(maxStep, Math.Abs(o - prev));
+                prev = o;
+            }
+            Check(maxStep < 1e-6, "Limiter_NoStepOnEngageOrRelease (" + maxStep.ToString("F4") + ")");
+        }
+        // 11. 1.5.5: a learned limiter is never lowered by a lower saw (wheelspin, traction control); Forget resets it
+        {
+            var learned = new Dictionary<string, double> { { "lotus", 7235 } };
+            var lim = new LimiterDamper(learned);
+            for (double t = 0; t < 1.5; t += 0.016) lim.Update("lotus", 6300 + 80 * Math.Sign(Math.Sin(t * 50)), 1, 60, t, -5, "1");
+            Check(Near(learned["lotus"], 7235, 0.5), "Limiter_LearnedNeverLowered (" + learned["lotus"].ToString("F0") + ")");
+        }
         // 6. tune samples on the limiter are not measured
         {
             var api = new FakeApi(); var ts = new TuneSession(api, TargetTable.Defaults(), "lotus", 0.07); ts.Start();
