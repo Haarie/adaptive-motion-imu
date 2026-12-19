@@ -26,7 +26,7 @@ namespace SimSpares.AdaptiveMotion
         {
             var l = Limiter;
             l.StrengthPct = Math.Max(0, Math.Min(100, Settings.LimiterDampingPct));
-            if (_gameRunning) l.Update(_carName, _rpm, double.IsNaN(_throttle) ? double.NaN : _throttle / 100.0, _speedKmh, now);
+            if (_gameRunning) l.Update(_carName, _rpm, double.IsNaN(_throttle) ? double.NaN : _throttle / 100.0, _speedKmh, now, _gSurge, _gear);
             else l.Update(_carName, double.NaN, double.NaN, double.NaN, now);
             if (_limiterSavePending) { _limiterSavePending = false; SaveSettings(); }
         }
