@@ -438,6 +438,8 @@ static partial class CoreTests
             var tt = TargetTable.Defaults(); tt.TakeFrom(ts.Results);
             Check(Near(tt.Target(TuneEffect.SurgeToPitch, -1), r.SideBefore[-1], 1e-9) && Near(tt.Target(TuneEffect.SurgeToPitch, 1), r.SideBefore[1], 1e-9)
                   && Near(tt.Target(TuneEffect.SwayToRoll, 1), tt.PerUnit[TuneEffect.SwayToRoll], 1e-9), "TakeFrom_StoresSideTargets");
+            Check(r.SideIntensityBefore.Count == 2 && Near(r.SideIntensityBefore[-1], 100, 1e-9) && Near(r.SideIntensityBefore[1], 100, 1e-9)
+                  && r.SideIntensityAfter.Count == 0, "Split_Reference_ReportHasBothSides");
         }
 
         // tune: each side goes to its own target (accel 0.8 -> 50 %, braking 0.7 -> 200 %)
@@ -447,6 +449,10 @@ static partial class CoreTests
             DriveUntilDone(ts, api, resp, car: "e30", seat: seat(api));
             Check(Near(api.Range(TuneEffect.SurgeToPitch, "SeparateScalingRange.Negative"), 50, 3) && Near(api.Range(TuneEffect.SurgeToPitch, "SeparateScalingRange.Positive"), 200, 10),
                   $"Split_Tune_EachSideToItsTarget ({api.Range(TuneEffect.SurgeToPitch, "SeparateScalingRange.Negative"):F0} / {api.Range(TuneEffect.SurgeToPitch, "SeparateScalingRange.Positive"):F0})");
+            var r2 = ts.Results.First(x => x.Effect == TuneEffect.SurgeToPitch);
+            Check(r2.SideIntensityAfter.Count == 2 && Near(r2.SideIntensityAfter[-1], api.Range(TuneEffect.SurgeToPitch, "SeparateScalingRange.Negative"), 1e-9)
+                  && Near(r2.SideIntensityAfter[1], api.Range(TuneEffect.SurgeToPitch, "SeparateScalingRange.Positive"), 1e-9)
+                  && r2.SideAfter.ContainsKey(-1) && r2.SideAfter.ContainsKey(1), "Split_Tune_ReportHasBothSides");
         }
 
         // 1.5.4: the seat sits slightly nose-down at zero input (as measured on the rig, about -0.2 deg): both sides still measured

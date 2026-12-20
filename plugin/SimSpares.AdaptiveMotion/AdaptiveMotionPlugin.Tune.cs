@@ -298,7 +298,11 @@ namespace SimSpares.AdaptiveMotion
             LogEvent("TUNE DONE " + car + " (" + ctype + ")");
             if (handSet.Count > 0) Note(ctype + " preset applied to " + car + ": " + string.Join(", ", handSet));
             Note("Motion tune done for " + car + ": " + string.Join(", ", ts.Results.Select(r => TuneEffects.SimHubName(r.Effect) + " " +
-                (r.IntensityAfter.HasValue ? r.IntensityBefore.GetValueOrDefault().ToString("F0") + "→" + r.IntensityAfter.Value.ToString("F0") + " %" : (r.Note ?? "kept")))));
+                (!r.IntensityAfter.HasValue ? (r.Note ?? "kept")
+                 : r.SideIntensityBefore.Count > 1 && r.SideIntensityAfter.Count > 1
+                    ? string.Join(" / ", r.SideIntensityBefore.Keys.OrderBy(k => k).Select(k => TuneSession.SideName(r.Effect, k) + " " +
+                        r.SideIntensityBefore[k].ToString("F0") + "→" + (r.SideIntensityAfter.TryGetValue(k, out var a) ? a : r.SideIntensityBefore[k]).ToString("F0") + " %"))
+                    : r.IntensityBefore.GetValueOrDefault().ToString("F0") + "→" + r.IntensityAfter.Value.ToString("F0") + " %"))));
             double f = TuneMath.ScaleFactorFor(ts.PeakDemand);
             if (f < 1)
             {

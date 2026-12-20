@@ -60,6 +60,8 @@ namespace SimSpares.AdaptiveMotion.Core
         public string Note;
         /// <summary>Effects with separate acceleration / braking ranges: response per input side (-1 = x &lt; 0, +1 = x &gt; 0).</summary>
         public Dictionary<int, double> SideBefore = new Dictionary<int, double>(), SideAfter = new Dictionary<int, double>();
+        /// <summary>Strength per side for those effects (-1 / +1); After is empty while the effect is back at its saved strength.</summary>
+        public Dictionary<int, double> SideIntensityBefore = new Dictionary<int, double>(), SideIntensityAfter = new Dictionary<int, double>();
         internal double SlopeAfterPending;   // slope seen in a confirmation that led to a correction
     }
 
@@ -263,7 +265,13 @@ namespace SimSpares.AdaptiveMotion.Core
             return 0;
         }
 
-        static string SideName(TuneEffect e, int sign) => e == TuneEffect.SurgeToPitch ? (sign < 0 ? "acceleration" : "braking") : (sign < 0 ? "negative" : "positive");
+        void CaptureSideIntensities()
+        {
+            _cur.SideIntensityAfter.Clear();
+            foreach (var r in _eff.Ranges) { int sg = Side(r.Id); if (sg != 0) _cur.SideIntensityAfter[sg] = r.Pct; }
+        }
+
+        public static string SideName(TuneEffect e, int sign) => e == TuneEffect.SurgeToPitch ? (sign < 0 ? "acceleration" : "braking") : (sign < 0 ? "negative" : "positive");
 
         string SidesText(Dictionary<int, double> d) => string.Join(", ", d.OrderBy(k => k.Key).Select(k =>
             SideName(Current, k.Key) + " " + k.Value.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)));
@@ -342,6 +350,7 @@ namespace SimSpares.AdaptiveMotion.Core
                 any = true;
             }
             _cur.IntensityAfter = _eff.IntensityPct;
+            CaptureSideIntensities();
             if (clamped) _cur.Note = Join(_cur.Note, "limited by SimHub's range");
             if (capped && (_cur.Note == null || !_cur.Note.Contains("travel limit")))
                 _cur.Note = Join(_cur.Note, "limited by its travel limit (target not reached; raise Travel limit in SimHub for more)");
@@ -360,6 +369,7 @@ namespace SimSpares.AdaptiveMotion.Core
                 r.InputLimit = o.InputLimit; r.Pct = o.Pct;
             }
             _cur.IntensityAfter = _eff.IntensityPct;
+            CaptureSideIntensities();
         }
 
         /// <summary>98th percentile of |input| on the side a range serves (Negative / Positive ranges, else both).</summary>
@@ -384,6 +394,7 @@ namespace SimSpares.AdaptiveMotion.Core
                 r.InputLimit = o.InputLimit; r.Pct = o.Pct;
             }
             _cur.IntensityAfter = null;
+            _cur.SideIntensityAfter.Clear();
         }
 
         void ScaleRanges(double f, bool clamped)
@@ -397,6 +408,7 @@ namespace SimSpares.AdaptiveMotion.Core
                 if (r.InputLimit > 0) r.InputLimit /= f;
             }
             _cur.IntensityAfter = _eff.IntensityPct;
+            CaptureSideIntensities();
             if (clamped) _cur.Note = Join(_cur.Note, "limited by SimHub's range");
             if (_capped && (_cur.Note == null || !_cur.Note.Contains("travel limit")))
                 _cur.Note = Join(_cur.Note, "limited by its travel limit (target not reached; raise Travel limit in SimHub for more)");
@@ -425,6 +437,7 @@ namespace SimSpares.AdaptiveMotion.Core
                     if (st == null || string.IsNullOrEmpty(st.EffectId) || st.Ranges.Count == 0) { _cur.Note = "not in the SimHub profile: skipped"; continue; }
                     _eff = st.Clone();
                     _cur.IntensityBefore = st.IntensityPct;
+                    foreach (var r in st.Ranges) { int sg = Side(r.Id); if (sg != 0) _cur.SideIntensityBefore[sg] = r.Pct; }
                     // per side only where both sides have a range, and the targets have sides (or when measuring a reference)
                     _split = _eff.Ranges.Any(x => Side(x.Id) < 0) && _eff.Ranges.Any(x => Side(x.Id) > 0) && (MeasureOnly || Targets.HasSides(e));
                     _sideExpected.Clear(); _sideDone.Clear();

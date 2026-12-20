@@ -308,6 +308,28 @@ namespace SimSpares.AdaptiveMotion
                     int row = 1;
                     foreach (var r in results)
                     {
+                        if (r.SideIntensityBefore.Count > 1)
+                        {
+                            // separate acceleration / braking ranges: one row per side, the note on the first
+                            bool first = true;
+                            foreach (int sg in r.SideIntensityBefore.Keys.OrderBy(k => k))
+                            {
+                                double? ib = r.SideIntensityBefore[sg];
+                                double? ia = r.IntensityAfter.HasValue && r.SideIntensityAfter.TryGetValue(sg, out var a) ? a : (double?)null;
+                                double? sb = r.SideBefore.TryGetValue(sg, out var b) ? b : (double?)null;
+                                double? sa = r.SideAfter.TryGetValue(sg, out var c) ? c : (double?)null;
+                                TRow(g, 22);
+                                TCell(g, TLabel(TuneEffects.SimHubName(r.Effect) + ", " + TuneSession.SideName(r.Effect, sg)), row, 0);
+                                TCell(g, TLabel(P(ib, "F0", " %")), row, 1);
+                                TCell(g, TLabel(P(ia, "F0", " %"), ia.HasValue ? TAccent : TText), row, 2);
+                                TCell(g, TLabel(P(sb, "F2", "")), row, 3);
+                                TCell(g, TLabel(P(sa, "F2", "")), row, 4);
+                                TCell(g, TLabel(first ? r.Note ?? "" : "", TMuted, 11), row, 5);
+                                first = false;
+                                row++;
+                            }
+                            continue;
+                        }
                         TRow(g, 22);
                         TCell(g, TLabel(TuneEffects.SimHubName(r.Effect)), row, 0);
                         TCell(g, TLabel(P(r.IntensityBefore, "F0", " %")), row, 1);
